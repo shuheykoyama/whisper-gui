@@ -8,7 +8,7 @@
 - 1チェンジ = 1論理変更。push しない。
 
 ## 技術
-- Bun + TypeScript strict、`any` 禁止。サーバー実行時依存ゼロ。npm CLI は使わない（`bun add`）。
+- Bun + TypeScript strict、`any` 禁止。サーバーの実行時依存はゼロ（配信資産の htmx のみ）。npm CLI は使わない（`bun add`）。
 - HTML は `html` タグ付きテンプレートと `esc()` のみ。`innerHTML`・文字列結合は禁止。
 - Whisper のフラグは scripts/transcribe.sh だけに書く。
 
