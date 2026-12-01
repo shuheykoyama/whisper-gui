@@ -187,12 +187,17 @@ test("unknown routes and ids are 404 fragments", async () => {
   expect((await server.post("/jobs/x/cancel")).status).toBe(200);
 });
 
-test("serves the installed htmx", async () => {
+test.each([
+  ["/", "public/index.html", "text/html"],
+  ["/style.css", "public/style.css", "text/css"],
+  ["/htmx.js", "node_modules/htmx.org/dist/htmx.min.js", "text/javascript"],
+])("serves %s", async (path, file, type) => {
   const server = await start();
 
-  const served = await (await fetch(`${server.url}/htmx.js`)).text();
+  const response = await fetch(server.url + path);
 
-  expect(served).toBe(await Bun.file(join(root, "node_modules/htmx.org/dist/htmx.min.js")).text());
+  expect(response.headers.get("content-type")).toStartWith(type);
+  expect(await response.text()).toBe(await Bun.file(join(root, file)).text());
 });
 
 test("listens on 127.0.0.1 only", async () => {

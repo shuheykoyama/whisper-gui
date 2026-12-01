@@ -1,0 +1,89 @@
+:root {
+  color-scheme: light dark;
+  --line: light-dark(#d4d4d8, #3f3f46);
+  --muted: light-dark(#5f5f68, #a1a1aa);
+  --danger: light-dark(#b91c1c, #fca5a5);
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+}
+
+main {
+  max-width: 44rem;
+  margin-inline: auto;
+  padding: 1.5rem 1rem;
+}
+
+form {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+
+input,
+button {
+  font: inherit;
+}
+
+input {
+  max-width: 100%;
+}
+
+button {
+  padding: 0.25rem 0.9rem;
+}
+
+p {
+  margin-block: 0.25rem;
+}
+
+.hint,
+.note,
+.state,
+li span {
+  color: var(--muted);
+}
+
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  padding-block: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.state,
+li span {
+  white-space: nowrap;
+}
+
+/* long file names and error lines must not widen the page */
+li strong {
+  overflow-wrap: anywhere;
+}
+
+pre {
+  margin-block: 0.25rem;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.failed .state,
+.failed pre,
+[role="alert"] {
+  color: var(--danger);
+}
+
+progress {
+  width: min(100%, 20rem);
+}
+
+li a {
+  margin-right: 1rem;
+}

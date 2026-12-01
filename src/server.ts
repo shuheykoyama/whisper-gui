@@ -24,6 +24,12 @@ const maxSeconds = integer("MAX_SECONDS", 5400, 1);
 const outDir = resolve(process.env.OUT_DIR || join(homedir(), "Downloads", "whisper"));
 const workDir = resolve(process.env.WORK_DIR || join(homedir(), ".cache", "whisper-gui"));
 
+const staticFiles = new Map([
+  ["GET /", "public/index.html"],
+  ["GET /style.css", "public/style.css"],
+  ["GET /htmx.js", "node_modules/htmx.org/dist/htmx.min.js"],
+]);
+
 const queue = createQueue({
   outDir,
   workDir,
@@ -150,9 +156,8 @@ const server = Bun.serve({
     const { pathname } = new URL(request.url);
     const route = `${request.method} ${pathname}`;
 
-    if (route === "GET /htmx.js") {
-      return new Response(Bun.file(join(root, "node_modules", "htmx.org", "dist", "htmx.min.js")));
-    }
+    const file = staticFiles.get(route);
+    if (file) return new Response(Bun.file(join(root, file)));
     if (route === "GET /jobs") return fragment(jobList());
     if (route === "POST /jobs") {
       server.timeout(request, uploadIdleSeconds);
