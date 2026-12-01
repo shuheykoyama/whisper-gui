@@ -18,5 +18,6 @@
 - テストの実音声は2分サンプルのみ。whisper-cli を同時に複数走らせない。
 
 ## 検証
+- 起動は `bun run start`（既定は http://127.0.0.1:8787/）。
 - `bun run check`（tsc strict + 禁止パターン + bun test）。
 - 不確実なことは推測せず調べ、根拠つきで報告する。
