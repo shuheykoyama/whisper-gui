@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "start": "bun src/server.ts",
-    "check": "tsc --noEmit && bun test"
+    "check": "tsc --noEmit && bun test",
+    "test:e2e": "E2E=1 bun test test/e2e.test.ts"
   },
   "dependencies": {
     "htmx.org": "4.0.2"
