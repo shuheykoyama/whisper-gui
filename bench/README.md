@@ -8,15 +8,17 @@ whisper-cli（Whisper large-v3-turbo）の置き換え候補として、Cohere T
 ```
 ① crispasr -f <wav> --vad --vad-export-raw <vad.json>           # VAD 区間（数秒）
 ② bun bench/vadpad.ts <vad.json> > <vadpad.json>                # 開始位置の補正
-③ crispasr -m cohere-transcribe-2-q8_0.gguf -f <wav> -l ja -t 8 \
-     --vad-import <vadpad.json> -ojf -of <out>                  # 文字起こし（約 6.4 倍速）
+③ crispasr-vk --gpu-backend vulkan --device 0 \
+     -m cohere-transcribe-2-q8_0.gguf -f <wav> -l ja -t 8 \
+     --vad-import <vadpad.json> -ojf -of <out>                  # 文字起こし（GPU で約 14〜20 倍速、
+                                                                #   失敗時は CPU 版 crispasr で約 6.4 倍速）
 ④ bun bench/ojf2srt.ts <out>.json > <out>.srt                   # 字幕の区切り
 ```
 
 - 認識の区切り（VAD 区間）と、表示の区切り（字幕）を分けている。
   区間を細かくすると文脈が切れて精度と速度が落ちるため、認識は長い区間のまま行い、
   字幕は単語タイムスタンプから ④ で区切る。
-- 1 時間の録音で約 10 分の見込み（未測定）。
+- 1 時間の録音で GPU なら約 3〜5 分、CPU なら約 10 分の見込み（未測定）。
 
 ## 環境
 
@@ -46,6 +48,38 @@ whisper-cli（Whisper large-v3-turbo）の置き換え候補として、Cohere T
 
 タイムスタンプは 2 か所（4.37 秒、217.89 秒）で再生して一致を確認した。
 
+## GPU（Vulkan / Radeon Pro 5600M）
+
+v0.8.57 を自前ビルド（Metal は使わない。AMD GPU での Metal は既知の不具合があるため）:
+
+```
+cd (ghq list -p CrispStrobe/CrispASR)   # git checkout v0.8.57 + submodule
+bash scripts/configure-macos-intel.sh build-vk avx2 -DGGML_VULKAN=ON \
+  -DCMAKE_C_COMPILER_LAUNCHER= -DCMAKE_CXX_COMPILER_LAUNCHER=   # ccache を使わない
+cmake --build build-vk --target crispasr-cli -j 16
+```
+
+`ggml_vulkan` は 0 = Radeon Pro 5600M、1 = UHD Graphics 630 を検出。`--gpu-backend vulkan --device 0` で実行。
+
+| モデル・設定（同じ VAD 区間を import） | 処理時間                         | CPU 時間（usr） | 本文                |
+| -------------------------------------- | -------------------------------- | --------------- | ------------------- |
+| 2B CPU `-t 8`                          | 46.7 秒（6.4 倍速）              | 約 326 秒※      | 基準                |
+| **2B Vulkan `-t 8`**                   | **15.3〜21.2 秒（14〜20 倍速）** | **7.6 秒**      | **CPU 版と一致**    |
+| 2B Vulkan `-t 4`                       | 21.9 秒                          | 9.7 秒          | —                   |
+| 2B Vulkan `-t 2`                       | 42.9 秒                          | 19.5 秒         | —                   |
+| Nano CPU `-t 8`                        | 14.6 秒（20.6 倍速）             | —               | 基準                |
+| Nano Vulkan `-t 8`                     | 19.8 秒（15.2 倍速）             | —               | 句読点 1 か所のみ差 |
+
+※ VAD なし 5 分全体での値。
+
+- 2B は Vulkan で約 2〜3 倍速く、CPU 使用時間は約 1/40。文字起こし中も他の作業を妨げにくい。
+- `-t` は減らすと遅くなる（CPU 側に残る処理がある）うえ CPU 時間も減らないので `-t 8` のままでよい。
+- 単語タイムスタンプは一部で 80〜240 ms 程度ずれる（GPU の数値誤差）。字幕用途では問題ない。
+- Nano は計算量が小さく、GPU への転送の負担が上回るため CPU の方が速い。
+- 1 回目の GPU 実行は遅め（21.2 秒）だった。シェーダの準備によるものと推測（未検証）。
+
+**採用: 2B は Vulkan（`--device 0 -t 8`）、失敗時は CPU 版の配布バイナリ。**
+
 ## 分かったこと（CrispASR のソースで確認）
 
 1. cohere_v2 は `CAP_INTERNAL_CHUNKING` を宣言しているため、`-ck` を明示しても
@@ -65,7 +99,9 @@ whisper-cli（Whisper large-v3-turbo）の置き換え候補として、Cohere T
   後段の置換表で直す想定。
 - 日本語タイムスタンプの精度は Cohere も未検証（モデルカード）。今回は 2 点の目視のみ。
 - 聞き取りにくい箇所は、区間の取り方だけで書き起こしが揺れる。
-- GPU（Radeon Pro 5600M）での実行は未検証。CPU で実用速度が出たため優先度は低い。
+- GPU 版は自前ビルドのため、CrispASR 更新のたびに再ビルドが必要。Homebrew の
+  vulkan-loader / lame / opus に実行時依存し、Homebrew は Intel Mac を Tier 3（サポート外）とした。
+  MoltenVK も非推奨化（2026-11）。GUI では Vulkan 版を優先し、失敗時は CPU 版に切り替える。
 - 1 時間の録音全体での処理時間と、実行中の体感負荷（`-t 8` / `-t 6`）は未測定。
 
 ## ファイル
