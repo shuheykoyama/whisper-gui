@@ -63,6 +63,25 @@ test("uploads are transcribed, polled until finished, and served as plain text",
   expect(await srt.text()).toContain("こんにちは");
 });
 
+test("a running job shows its stage, and a finished one shows the engine that did the work", async () => {
+  const server = await start({ FAKE_SLEEP: "1" });
+  await server.upload([[audio, "a.wav"]]);
+
+  await waitFor(async () => /class="current"[^>]*>認識</.test(await server.list()));
+  expect(await server.list()).toMatch(/変換<\/span><span>VAD<\/span><span class="current" aria-current="step">認識<\/span><span>字幕/);
+  await waitFor(async () => (await server.list()).includes('class="done"'));
+  expect(await server.list()).toContain(">GPU</span>");
+});
+
+test.each([["fail"], ["silent-cpu"]])("a job that ran on the CPU instead of the GPU says so (%s)", async (mode) => {
+  const server = await start({ FAKE_GPU: mode });
+  await server.upload([[audio, "a.wav"]]);
+
+  await waitFor(async () => (await server.list()).includes('class="done"'));
+
+  expect(await server.list()).toContain("CPU（フォールバック）");
+});
+
 test("markup in a file name is shown as text, before and after a restart", async () => {
   const name = '<img src=x onerror="alert(1)">.wav';
   const first = await start();

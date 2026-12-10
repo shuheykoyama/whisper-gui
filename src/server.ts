@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { html } from "./html.ts";
-import { createQueue, type Job, type JobState } from "./jobs.ts";
+import { createQueue, type Engine, type Job, type JobState, type Stage } from "./jobs.ts";
 
 const root = resolve(import.meta.dir, "..");
 // 90 minutes of 48 kHz stereo WAV is just over 10^9 bytes, so the limit is 1 GiB
@@ -44,6 +44,9 @@ const labels: Record<JobState, string> = {
   failed: "失敗",
 };
 
+const stages: [Stage, string][] = [["convert", "変換"], ["vad", "VAD"], ["asr", "認識"], ["srt", "字幕"]];
+const engines: Record<Engine, string> = { gpu: "GPU", "cpu-fallback": "CPU（フォールバック）" };
+
 function elapsed(from: number, to: number) {
   const seconds = Math.floor((to - from) / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -61,8 +64,13 @@ function jobItem(job: Job) {
   return html`<li id="job-${job.id}" class="${job.state}">
 <p><strong>${job.name}</strong> <span class="state">${labels[job.state]}</span>
 ${job.startedAt === null ? "" : html`<span>経過 ${elapsed(job.startedAt, job.endedAt ?? Date.now())}</span>`}
+${job.engine === null ? "" : html`<span class="note">${engines[job.engine]}</span>`}
 ${job.silent ? html`<span class="note">音声なし</span>` : ""}</p>
-${job.state === "running" ? html`<p>${progress(job.progress)}</p>` : ""}
+${job.state === "running"
+    ? html`<p class="stages">${stages.map(([stage, label]) =>
+        html`<span${stage === job.stage ? html` class="current" aria-current="step"` : ""}>${label}</span>`)}</p>
+<p>${progress(job.progress)}</p>`
+    : ""}
 ${job.error.length === 0 ? "" : html`<pre>${job.error.join("\n")}</pre>`}
 ${job.srtPath === null ? "" : html`<p><a href="${path}/srt" target="_blank">表示</a>
 <a href="${path}/srt" download="${basename(job.srtPath)}">ダウンロード</a></p>`}

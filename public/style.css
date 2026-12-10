@@ -62,6 +62,15 @@ li span {
   white-space: nowrap;
 }
 
+.stages span + span::before {
+  content: " → ";
+  font-weight: normal;
+}
+
+.stages .current {
+  font-weight: bold;
+}
+
 /* long file names and error lines must not widen the page */
 li strong {
   overflow-wrap: anywhere;
