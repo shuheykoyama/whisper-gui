@@ -3,6 +3,8 @@
 //
 // 使い方: bun ojf2srt.ts <input.json> [maxSec=10] [maxChars=40] > out.srt
 
+export {}; // top-level await のため、このファイルをモジュールにする
+
 type Word = { text: string; offsets: { from: number; to: number } };
 type Segment = { text: string; offsets: { from: number; to: number }; words?: Word[] };
 type Unit = { text: string; from: number; to: number };
@@ -31,12 +33,12 @@ function toUnits(seg: Segment): Unit[] {
       continue;
     }
     const between = seg.text.slice(pos, idx).trim();
-    if (between && units.length > 0) units[units.length - 1].text += between;
+    if (between && units.length > 0) units[units.length - 1]!.text += between;
     units.push({ text: wt, from: w.offsets.from, to: w.offsets.to });
     pos = idx + wt.length;
   }
   const tail = seg.text.slice(pos).trim();
-  if (tail && units.length > 0) units[units.length - 1].text += tail;
+  if (tail && units.length > 0) units[units.length - 1]!.text += tail;
   return units;
 }
 
@@ -45,15 +47,15 @@ function toCues(units: Unit[], maxMs: number, maxChars: number): Cue[] {
   let cur: Unit[] = [];
   const flush = () => {
     if (cur.length === 0) return;
-    cues.push({ from: cur[0].from, to: cur[cur.length - 1].to, text: cur.map((u) => u.text).join("") });
+    cues.push({ from: cur[0]!.from, to: cur[cur.length - 1]!.to, text: cur.map((u) => u.text).join("") });
     cur = [];
   };
   for (let i = 0; i < units.length; i++) {
-    const u = units[i];
+    const u = units[i]!;
     cur.push(u);
     const next = units[i + 1];
     const gap = next ? next.from - u.to : Infinity;
-    const dur = u.to - cur[0].from;
+    const dur = u.to - cur[0]!.from;
     const chars = cur.reduce((n, x) => n + [...x.text].length, 0);
     const over = dur >= maxMs || chars >= maxChars;
     const hardOver = dur >= maxMs * 1.5 || chars >= maxChars * 1.5;
@@ -89,5 +91,10 @@ const maxChars = Number(maxCharsArg ?? 40);
 const json = JSON.parse(await Bun.file(input).text()) as { transcription: Segment[] };
 
 // スライスをまたいで字幕をつなげない（スライス境界＝VAD が見つけた無音）
-const cues = json.transcription.flatMap((seg) => toCues(toUnits(seg), maxMs, maxChars));
-console.log(cues.map((c, i) => `${i + 1}\n${ts(c.from)} --> ${ts(c.to)}\n${c.text}\n`).join("\n"));
+const cues = json.transcription
+  .filter((seg) => seg.text.trim() !== "")
+  .flatMap((seg) => toCues(toUnits(seg), maxMs, maxChars));
+// 字幕が無いときは何も出さない（0 バイトの SRT が「音声なし」を表す）
+if (cues.length > 0) {
+  console.log(cues.map((c, i) => `${i + 1}\n${ts(c.from)} --> ${ts(c.to)}\n${c.text}\n`).join("\n"));
+}

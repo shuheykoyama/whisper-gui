@@ -31,7 +31,7 @@ export function padSlices(
   const pad = Math.round((padMs / 1000) * sampleRate);
   const lead = Math.round((leadMs / 1000) * sampleRate);
   return slices.map((s, i) => {
-    const prevEnd = i === 0 ? 0 : slices[i - 1].end;
+    const prevEnd = i === 0 ? 0 : slices[i - 1]!.end;
     let start = Math.max(
       s.start - pad,
       prevEnd + Math.floor((s.start - prevEnd) / 2),

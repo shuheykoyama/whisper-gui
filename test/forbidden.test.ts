@@ -13,10 +13,10 @@ test("the pattern catches violations and ignores ordinary words", () => {
   }
 });
 
-test("src/ has no forbidden patterns", async () => {
+test("src/ and scripts/ have no forbidden patterns", async () => {
   const root = join(import.meta.dir, "..");
   const hits: string[] = [];
-  for await (const file of new Bun.Glob("src/**/*").scan({ cwd: root })) {
+  for await (const file of new Bun.Glob("{src,scripts}/**/*.ts").scan({ cwd: root })) {
     const lines = (await Bun.file(join(root, file)).text()).split("\n");
     lines.forEach((line, i) => {
       if (forbidden.test(line)) hits.push(`${file}:${i + 1}: ${line.trim()}`);

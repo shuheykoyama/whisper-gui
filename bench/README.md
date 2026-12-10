@@ -7,12 +7,12 @@ whisper-cli（Whisper large-v3-turbo）の置き換え候補として、Cohere T
 
 ```
 ① crispasr -f <wav> --vad --vad-export-raw <vad.json>           # VAD 区間（数秒）
-② bun bench/vadpad.ts <vad.json> > <vadpad.json>                # 開始位置の補正
+② bun scripts/vadpad.ts <vad.json> > <vadpad.json>                # 開始位置の補正
 ③ crispasr-vk --gpu-backend vulkan --device 0 \
      -m cohere-transcribe-2-q8_0.gguf -f <wav> -l ja -t 8 \
      --vad-import <vadpad.json> -ojf -of <out>                  # 文字起こし（GPU: 5 分素材で約 14〜20 倍速、
                                                                 #   53 分の録音で約 11 倍速。失敗時は CPU 版 crispasr）
-④ bun bench/ojf2srt.ts <out>.json > <out>.srt                   # 字幕の区切り
+④ bun scripts/ojf2srt.ts <out>.json > <out>.srt                   # 字幕の区切り
 ```
 
 - 認識の区切り（VAD 区間）と、表示の区切り（字幕）を分けている。
@@ -204,8 +204,8 @@ cmake --build build-vk --target crispasr-cli -j 16
 
 ## ファイル
 
-- `vadpad.ts` / `vadpad.test.ts` — ② の区間補正（`bun test` で検証）
-- `ojf2srt.ts` — ④ の SRT 生成
+- `scripts/vadpad.ts`（テストは `test/vadpad.test.ts`）— ② の区間補正
+- `scripts/ojf2srt.ts` — ④ の SRT 生成
 - `compare.fish` — CPU/GPU 比較の実行スクリプト（`fish bench/compare.fish cpu|gpu idle|yt`）
 - `cpuburn.ts` / `burnrun.sh` — 熱の制限の計測（上記「Mac の熱による制限の調査」）
 - `audio/`, `out/` — 素材と出力（`.gitignore` で除外）

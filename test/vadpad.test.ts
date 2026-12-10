@@ -1,10 +1,9 @@
 import { expect, test } from "bun:test";
-import { padSlices } from "./vadpad";
+import { padSlices } from "../scripts/vadpad.ts";
 const sr = 16000;
 test("first slice within 2s starts at 0", () => {
   expect(
-    padSlices([{ start: 9760, end: 50000, t0_cs: 61, t1_cs: 312 }], sr)[0]
-      .start,
+    padSlices([{ start: 9760, end: 50000, t0_cs: 61, t1_cs: 312 }], sr)[0]!.start,
   ).toBe(0);
 });
 test("pads up to 300ms when gap is large", () => {
@@ -15,8 +14,8 @@ test("pads up to 300ms when gap is large", () => {
     ],
     sr,
   );
-  expect(r[1].start).toBe(195200);
-  expect(r[1].t0_cs).toBe(1220);
+  expect(r[1]!.start).toBe(195200);
+  expect(r[1]!.t0_cs).toBe(1220);
 });
 test("never overlaps: capped at half the gap", () => {
   const r = padSlices(
@@ -26,7 +25,7 @@ test("never overlaps: capped at half the gap", () => {
     ],
     sr,
   );
-  expect(r[1].start).toBe(101000);
+  expect(r[1]!.start).toBe(101000);
 });
 test("contiguous slices unchanged", () => {
   const r = padSlices(
@@ -36,7 +35,7 @@ test("contiguous slices unchanged", () => {
     ],
     sr,
   );
-  expect(r[1].start).toBe(100000);
+  expect(r[1]!.start).toBe(100000);
 });
 test("t0_cs uses exact integer arithmetic", () => {
   const r = padSlices(
@@ -51,5 +50,5 @@ test("t0_cs uses exact integer arithmetic", () => {
     ],
     sr,
   );
-  expect(r[1].t0_cs).toBe(29909);
+  expect(r[1]!.t0_cs).toBe(29909);
 });
