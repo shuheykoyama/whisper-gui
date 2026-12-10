@@ -9,7 +9,7 @@ export type Job = {
   /** The name shown to the user. */
   readonly name: string;
   state: JobState;
-  /** Percentage reported by whisper-cli; null until the first report. */
+  /** Percentage reported by the engine; null until the first report. */
   progress: number | null;
   startedAt: number | null;
   endedAt: number | null;

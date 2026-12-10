@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createQueue, outputName, type Queue } from "../src/jobs.ts";
-import { ffmpeg, isAlive, sandbox, silence, transcribeScript, waitFor, whisperRuns } from "./helpers.ts";
+import { ffmpeg, isAlive, sandbox, silence, transcribeScript, waitFor, engineRuns } from "./helpers.ts";
 
 let box: Awaited<ReturnType<typeof sandbox>>;
 let audio: string;
@@ -34,7 +34,7 @@ function start(env: Record<string, string> = {}) {
 const add = (queue: Queue, name = "a.wav") => queue.add(Bun.file(audio), name);
 const settled = (queue: Queue) =>
   waitFor(() => queue.list().every((job) => job.state === "done" || job.state === "failed"));
-const running = (count: number) => waitFor(async () => (await whisperRuns(box.env.FAKE_LOG)).length === count);
+const running = (count: number) => waitFor(async () => (await engineRuns(box.env.FAKE_LOG)).length === count);
 const outputs = () => readdirSync(box.env.OUT_DIR).sort();
 const workEntries = () => readdirSync(box.env.WORK_DIR);
 
@@ -74,7 +74,10 @@ test("a failure keeps the last lines of stderr, without progress lines", async (
 
   const job = queue.get(id)!;
   expect(job.state).toBe("failed");
-  expect(job.error).toEqual(["fake whisper last words", "error: whisper-cli exited with status 10"]);
+  // the GPU run failed, so the job was repeated on the CPU, which failed too
+  expect(job.error).toContain("crispasr-vk failed with status 10, running again on the CPU");
+  expect(job.error.at(-1)).toBe("error: crispasr exited with status 10");
+  expect(job.error.some((line) => line.includes("progress ="))).toBe(false);
   expect(outputs()).toEqual([]);
   expect(workEntries()).toEqual([]);
 });
@@ -86,7 +89,7 @@ test("audio over the limit fails with the reason", async () => {
   await settled(queue);
 
   expect(queue.get(id)?.error.at(-1)).toContain("longer than the limit of 1 seconds");
-  expect(await whisperRuns(box.env.FAKE_LOG)).toEqual([]);
+  expect(await engineRuns(box.env.FAKE_LOG)).toEqual([]);
 });
 
 test("cancelling a queued job removes it and its upload", async () => {
@@ -108,7 +111,7 @@ test("cancelling the running job stops whisper and starts the next one", async (
 
   await queue.cancel(first);
 
-  const [run] = await whisperRuns(box.env.FAKE_LOG);
+  const [run] = await engineRuns(box.env.FAKE_LOG);
   expect(isAlive(run!.pid)).toBe(false);
   expect(queue.get(first)).toBeUndefined();
   expect(queue.get(second)?.state).toBe("running");
@@ -123,7 +126,7 @@ test("a process that ignores SIGTERM is killed", async () => {
 
   await queue.cancel(id);
 
-  expect(isAlive((await whisperRuns(box.env.FAKE_LOG))[0]!.pid)).toBe(false);
+  expect(isAlive((await engineRuns(box.env.FAKE_LOG))[0]!.pid)).toBe(false);
 }, 15_000);
 
 test("shutdown stops the running job and drops the queue", async () => {
@@ -136,7 +139,7 @@ test("shutdown stops the running job and drops the queue", async () => {
 
   expect(queue.list()).toEqual([]);
   expect(workEntries()).toEqual([]);
-  const runs = await whisperRuns(box.env.FAKE_LOG);
+  const runs = await engineRuns(box.env.FAKE_LOG);
   expect(runs).toHaveLength(1);
   expect(isAlive(runs[0]!.pid)).toBe(false);
 });
@@ -146,7 +149,7 @@ test("SIGKILL of the owning process still stops whisper", async () => {
     env: { ...process.env, ...box.env, FAKE_SLEEP: "30" },
   });
   await running(1);
-  const { pid } = (await whisperRuns(box.env.FAKE_LOG))[0]!;
+  const { pid } = (await engineRuns(box.env.FAKE_LOG))[0]!;
   expect(isAlive(pid)).toBe(true);
 
   host.kill("SIGKILL");

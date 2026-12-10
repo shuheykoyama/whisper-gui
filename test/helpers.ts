@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,14 +9,18 @@ export const transcribeScript = join(root, "scripts", "transcribe.sh");
 export async function sandbox() {
   const dir = mkdtempSync(join(tmpdir(), "whisper-gui-test-"));
   const env = {
-    WHISPER_BIN: join(import.meta.dir, "fake-whisper.sh"),
-    WHISPER_MODEL: join(dir, "model.bin"),
+    CRISPASR_BIN: join(dir, "crispasr"),
+    CRISPASR_VK_BIN: join(dir, "crispasr-vk"),
+    CRISPASR_MODEL: join(dir, "model.gguf"),
     VAD_MODEL: join(dir, "vad.bin"),
-    FAKE_LOG: join(dir, "whisper.log"),
+    FAKE_LOG: join(dir, "engine.log"),
     OUT_DIR: join(dir, "out"),
     WORK_DIR: join(dir, "work"),
   };
-  await Bun.write(env.WHISPER_MODEL, "");
+  // one fake behind both names: it tells them apart by the name it was started under
+  symlinkSync(join(import.meta.dir, "fake-crispasr.sh"), env.CRISPASR_BIN);
+  symlinkSync(join(import.meta.dir, "fake-crispasr.sh"), env.CRISPASR_VK_BIN);
+  await Bun.write(env.CRISPASR_MODEL, "");
   await Bun.write(env.VAD_MODEL, "");
   return { dir, env, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
@@ -33,14 +37,14 @@ export const silence = (seconds: number | string) => [
   "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", String(seconds),
 ];
 
-/** The log written by the fake whisper: one line per run. */
-export async function whisperRuns(logPath: string) {
+/** The runs recorded by the fake engine: the transcriptions by default, or the VAD runs, or both. */
+export async function engineRuns(logPath: string, mode: "vad" | "asr" | "any" = "asr") {
   const log = Bun.file(logPath);
   if (!(await log.exists())) return [];
   return (await log.text()).trim().split("\n").map((line) => {
-    const [pid, niceness, ...args] = line.split(" ");
-    return { pid: Number(pid), niceness: Number(niceness), args: args.join(" ") };
-  });
+    const [kind, name, pid, ...args] = line.split(" ");
+    return { kind, name, pid: Number(pid), args: args.join(" ") };
+  }).filter((run) => mode === "any" || run.kind === mode);
 }
 
 export function isAlive(pid: number) {

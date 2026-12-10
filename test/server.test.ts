@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
-import { ffmpeg, isAlive, root, sandbox, silence, waitFor, whisperRuns } from "./helpers.ts";
+import { ffmpeg, isAlive, root, sandbox, silence, waitFor, engineRuns } from "./helpers.ts";
 import { startServer } from "./server-process.ts";
 
 let box: Awaited<ReturnType<typeof sandbox>>;
@@ -28,7 +28,7 @@ async function start(env: Record<string, string> = {}) {
 }
 
 const count = (text: string, part: string) => text.split(part).length - 1;
-const running = (runs: number) => waitFor(async () => (await whisperRuns(box.env.FAKE_LOG)).length === runs);
+const running = (runs: number) => waitFor(async () => (await engineRuns(box.env.FAKE_LOG)).length === runs);
 
 test("an empty list does not poll", async () => {
   const server = await start();
@@ -110,7 +110,7 @@ test("a failed job shows the end of stderr", async () => {
 
   await waitFor(async () => (await server.list()).includes('class="failed"'));
 
-  expect(await server.list()).toContain("error: whisper-cli exited with status 10</pre>");
+  expect(await server.list()).toContain("error: crispasr exited with status 10</pre>");
 });
 
 test("only the running job asks for confirmation, and cancelling removes jobs", async () => {
@@ -126,7 +126,7 @@ test("only the running job asks for confirmation, and cancelling removes jobs", 
 
   expect(after).toContain("ジョブはありません");
   expect(after).not.toContain("hx-trigger");
-  expect(isAlive((await whisperRuns(box.env.FAKE_LOG))[0]!.pid)).toBe(false);
+  expect(isAlive((await engineRuns(box.env.FAKE_LOG))[0]!.pid)).toBe(false);
 });
 
 test("a request without a file is a 400 that keeps the list", async () => {
@@ -255,7 +255,7 @@ test.each(["SIGINT", "SIGTERM", "SIGHUP", "SIGKILL"] as const)("%s leaves no chi
   const server = await start({ FAKE_SLEEP: "30" });
   await server.upload([[audio, "a.wav"]]);
   await running(1);
-  const { pid } = (await whisperRuns(box.env.FAKE_LOG))[0]!;
+  const { pid } = (await engineRuns(box.env.FAKE_LOG))[0]!;
 
   await server.stop(signal);
 
@@ -277,7 +277,7 @@ test("a second instance on the same port exits without touching the first one's 
 
 test.each([
   ["PORT", "80a"],
-  ["WHISPER_THREADS", "0"],
+  ["CRISPASR_THREADS", "0"],
   ["MAX_SECONDS", "-1"],
 ])("rejects %s=%s at startup", async (name, value) => {
   await expect(start({ [name]: value })).rejects.toThrow("exited before listening");
