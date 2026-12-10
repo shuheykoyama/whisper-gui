@@ -3,6 +3,8 @@ import { linkSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 export type JobState = "queued" | "running" | "done" | "failed";
+export type Stage = "convert" | "vad" | "asr" | "srt";
+export type Engine = "gpu" | "cpu-fallback";
 
 export type Job = {
   readonly id: string;
@@ -19,6 +21,12 @@ export type Job = {
   srtPath: string | null;
   /** Done, but no speech was found. */
   silent: boolean;
+  /** The stage the script reported last. */
+  stage: Stage | null;
+  /** What produced the transcript; null when no transcription ran. */
+  engine: Engine | null;
+  /** Milliseconds spent in each stage. */
+  timings: Partial<Record<Stage, number>>;
 };
 
 export type QueueConfig = {
@@ -31,6 +39,8 @@ export type QueueConfig = {
 
 const idPattern = /^\d{8}-\d{6}-\d{4}$/;
 const progressPattern = /progress =\s*(\d+)%/;
+// lines that transcribe.sh writes for the server
+const markerPattern = /^(stage|engine): (convert|vad|asr|srt|gpu|cpu-fallback)$/;
 const tailLines = 5;
 const killGraceMs = 5000;
 // APFS allows 255 bytes per name; this leaves room for "<id>_" and ".srt"
@@ -79,14 +89,25 @@ async function killGroup(pgid: number) {
   }
 }
 
-/** Reads the script's stderr: records progress and keeps the last other lines. */
+/** Reads the script's stderr: records stage, engine and progress, and keeps the last other lines. */
 async function followStderr(stderr: ReadableStream<Uint8Array>, job: Job) {
   const tail: string[] = [];
   const decoder = new TextDecoder();
   let pending = "";
+  let stageSince = Date.now();
+  const endStage = () => {
+    if (job.stage) job.timings[job.stage] = (job.timings[job.stage] ?? 0) + Date.now() - stageSince;
+    stageSince = Date.now();
+  };
   const take = (line: string) => {
+    const marker = markerPattern.exec(line);
     const progress = progressPattern.exec(line);
-    if (progress) job.progress = Number(progress[1]);
+    if (marker?.[1] === "stage") {
+      endStage();
+      job.stage = marker[2] as Stage;
+      job.progress = null; // the percentage belongs to the previous stage
+    } else if (marker) job.engine = marker[2] as Engine;
+    else if (progress) job.progress = Number(progress[1]);
     else if (line.trim()) tail.push(line);
     if (tail.length > tailLines) tail.shift();
   };
@@ -97,7 +118,16 @@ async function followStderr(stderr: ReadableStream<Uint8Array>, job: Job) {
     lines.forEach(take);
   }
   take(pending + decoder.decode());
+  endStage();
   return tail;
+}
+
+/** One line for the server log: where the time of a job went. */
+function summary(job: Job) {
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+  const stages = Object.entries(job.timings).map(([name, ms]) => ` ${name}=${seconds(ms)}`).join("");
+  const total = job.startedAt !== null && job.endedAt !== null ? ` total=${seconds(job.endedAt - job.startedAt)}` : "";
+  return `job ${job.id} ${job.state} engine=${job.engine ?? "-"}${stages}${total}`;
 }
 
 /** A serial transcription queue. Failed jobs live only in memory. */
@@ -137,6 +167,9 @@ export function createQueue({ outDir, workDir, script, env }: QueueConfig) {
         error: [],
         srtPath,
         silent: statSync(srtPath).size === 0,
+        stage: null,
+        engine: null,
+        timings: {},
       });
     }
   }
@@ -167,6 +200,9 @@ export function createQueue({ outDir, workDir, script, env }: QueueConfig) {
       error: [],
       srtPath: null,
       silent: false,
+      stage: null,
+      engine: null,
+      timings: {},
     };
     try {
       await Bun.write(join(workPath(id), "input"), upload);
@@ -222,6 +258,7 @@ export function createQueue({ outDir, workDir, script, env }: QueueConfig) {
         fail(job, [String(error)]);
       })
       .finally(() => {
+        if (!run.cancelled) console.log(summary(job));
         removeWork(job.id);
         active = null;
         startNext();

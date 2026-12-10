@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { createQueue, outputName, type Queue } from "../src/jobs.ts";
@@ -59,12 +59,46 @@ test("the same name uploaded twice produces two files", async () => {
   for (const file of outputs()) expect(file).toMatch(/^\d{8}-\d{6}-\d{4}_same\.srt$/);
 });
 
-test("reports whisper's progress while it runs", async () => {
+test("reports the engine's progress and stage while it runs", async () => {
   const queue = start({ FAKE_SLEEP: "1" });
   const id = await add(queue);
 
   await waitFor(() => queue.get(id)?.progress === 42);
+  expect(queue.get(id)?.stage).toBe("asr");
   expect(queue.get(id)?.state).toBe("running");
+});
+
+test("records the engine and the time of every stage, and logs them in one line", async () => {
+  const log = spyOn(console, "log");
+  const queue = start();
+  const id = await add(queue);
+  await settled(queue);
+
+  const job = queue.get(id)!;
+  expect(job.engine).toBe("gpu");
+  expect(Object.keys(job.timings)).toEqual(["convert", "vad", "asr", "srt"]);
+  expect(log.mock.calls.map(([line]) => line)).toContainEqual(
+    expect.stringMatching(
+      new RegExp(`^job ${id} done engine=gpu convert=[\\d.]+s vad=[\\d.]+s asr=[\\d.]+s srt=[\\d.]+s total=[\\d.]+s$`),
+    ),
+  );
+  log.mockRestore();
+});
+
+test.each(["fail", "silent-cpu"])("the engine is cpu-fallback when the GPU does not do the work (%s)", async (mode) => {
+  const queue = start({ FAKE_GPU: mode });
+  const id = await add(queue);
+  await settled(queue);
+
+  expect(queue.get(id)).toMatchObject({ state: "done", engine: "cpu-fallback" });
+});
+
+test("a result without speech has no engine and is marked silent", async () => {
+  const queue = start({ FAKE_NO_SPEECH: "1" });
+  const id = await add(queue);
+  await settled(queue);
+
+  expect(queue.get(id)).toMatchObject({ state: "done", engine: null, silent: true });
 });
 
 test("a failure keeps the last lines of stderr, without progress lines", async () => {
@@ -77,7 +111,8 @@ test("a failure keeps the last lines of stderr, without progress lines", async (
   // the GPU run failed, so the job was repeated on the CPU, which failed too
   expect(job.error).toContain("crispasr-vk failed with status 10, running again on the CPU");
   expect(job.error.at(-1)).toBe("error: crispasr exited with status 10");
-  expect(job.error.some((line) => line.includes("progress ="))).toBe(false);
+  expect(job.error.some((line) => line.includes("progress =") || /^(stage|engine): /.test(line))).toBe(false);
+  expect(job.stage).toBe("asr");
   expect(outputs()).toEqual([]);
   expect(workEntries()).toEqual([]);
 });
