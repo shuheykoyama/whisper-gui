@@ -10,12 +10,13 @@
 ## 技術
 - Bun + TypeScript strict、`any` 禁止。サーバーの実行時依存はゼロ（配信資産の htmx のみ）。npm CLI は使わない（`bun add`）。
 - HTML は `html` タグ付きテンプレートと `esc()` のみ。`innerHTML`・文字列結合は禁止。
-- Whisper のフラグは scripts/transcribe.sh だけに書く。
+- エンジンのフラグは scripts/transcribe.sh だけに書く。
 
 ## 禁止
-- ~/whisper.cpp の変更、GPU / Metal / Vulkan の使用、1時間級の音声の実行。
+- ~/whisper.cpp、CrispASR のチェックアウト・ビルド・モデルの変更。
+- Metal の使用（GPU は crispasr-vk の Vulkan のみ）。1時間級の音声の実行。
 - 既存の ~/Downloads/whisper/ 内のファイルの変更・削除。
-- テストの実音声は2分サンプルのみ。whisper-cli を同時に複数走らせない。
+- テストの実音声は2分サンプルのみ。実エンジン（crispasr / crispasr-vk）を同時に複数走らせない。
 
 ## 検証
 - 起動は `bun run start`（既定は http://127.0.0.1:8787/）。

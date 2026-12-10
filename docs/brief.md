@@ -45,11 +45,14 @@ v1 から**変えない**もの（実装済み）: Bun + TypeScript（strict、`
 **変える・足すもの**:
 
 - **エンジン**: `scripts/transcribe.sh` の中身を、上記 ①〜④ の流れに置き換える。変換と長さの検査（`MAX_SECONDS`、終了コード 3）は今のまま。
-- **GPU が既定、失敗時に CPU へ自動で切り替え**: `crispasr-vk` が 0 以外で終了した場合は、同じジョブを `crispasr` で一度だけ再実行する。ユーザーのキャンセル、長すぎ（終了コード 3）、入力の不備では再実行しない。どちらを使ったか（`gpu` / `cpu` / `cpu-fallback`）をジョブに記録し、完了表示に出す。
-- **処理時間の記録**: ジョブの実処理時間をサーバーのログに出す（段階ごと：変換 / VAD / 認識 / 字幕）。
-- **進捗**: CrispASR の stderr に取れる進捗があれば `<progress>` に使う。なければ、段階（変換 → VAD → 認識 → 字幕）の表示と経過時間のみ（`<progress>` は不定状態）。**進捗の形式は未確認。§10 で実機を確認する。**
-- **`vadpad.ts` / `ojf2srt.ts` の置き場所**: 実行時に必要になるので、`bench/` から `scripts/` へ移す（テストは `test/` へ）。`bench/` は評価用に残す。スクリプトから `bun` を呼ぶときは、サーバーが `process.execPath` を環境変数で渡す案を検討する（PATH に依存しない）。
-- **環境変数**: `WHISPER_BIN` / `WHISPER_MODEL` / `VAD_MODEL` は、`CRISPASR_BIN`（CPU）、`CRISPASR_VK_BIN`（GPU）、`MODEL` 相当に置き換える（名前は計画で提案）。`WHISPER_THREADS`（既定 8）は、意味が合うかを検討して名前を決める。`-t` は減らすと遅くなり CPU 時間も減らない（評価結果）ので、`nice` の扱い（8 未満で `nice -n 19`）は、残す理由があるかを計画で判断する。
+- **GPU が既定、使えないときは CPU へ**: 実測（§10 の確認）で、Vulkan が使えない場合（デバイスなし、ICD なし）の `crispasr-vk` は、警告を出して CPU で走り終え、**終了コード 0** になる。そのため判定は 2 段にする。
+  - `crispasr-vk` が 0 以外で終了した場合は、同じジョブを `crispasr` で一度だけ再実行する。
+  - 終了コード 0 でも、GPU 成功のマーカー行（`crispasr_init_gpu_backend: using preferred GPU backend: Vulkan0`）が stderr になければ、CPU で完了しているので、その結果を採用して `cpu-fallback` とする（再実行しない）。
+  - ユーザーのキャンセル、長すぎ（終了コード 3）、入力の不備では再実行しない。どちらを使ったか（`gpu` / `cpu-fallback`）をジョブに記録し、完了表示に出す。
+- **処理時間の記録**: ジョブの実処理時間をサーバーのログに1行で出す（段階ごと：変換 / VAD / 認識 / 字幕）。段階名と実行系は、スクリプトが stderr に `stage: <名前>` と `engine: <gpu|cpu-fallback>` の行で伝える。
+- **進捗**: 認識の段階の stderr に `crispasr: progress =  33% (1/3 slices)` が出る（スライス数ごと。スライスが 1 個なら出ない）。これを `<progress>` に使う。ほかの段階と、進捗が出るまでは不定状態にし、段階名を表示する。
+- **`vadpad.ts` / `ojf2srt.ts` の置き場所**: 実行時に必要になるので、`bench/` から `scripts/` へ移す（テストは `test/` へ）。`bench/` は評価用に残す。スクリプトは PATH の `bun` を使う（サーバーの環境変数をそのまま引き継ぐ）。
+- **環境変数**: `WHISPER_BIN` / `WHISPER_MODEL` / `VAD_MODEL` / `WHISPER_THREADS` は、`CRISPASR_BIN`（CPU、既定 `~/.local/bin/crispasr`）、`CRISPASR_VK_BIN`（GPU、既定 `~/.local/bin/crispasr-vk`）、`CRISPASR_MODEL`、`VAD_MODEL`（既定 `~/.cache/crispasr/ggml-silero-v6.3.0.bin`、欠けていれば復旧方法つきで失敗）、`CRISPASR_THREADS`（既定 8）に置き換える。`nice` は廃止（`-t` を減らしても遅くなるだけで CPU 時間は減らないため）。
 - **テスト用の偽バイナリ**: `test/fake-whisper.sh` に相当する、偽の `crispasr` / `crispasr-vk` を用意し、推論なしの高速テストを維持する。GPU 失敗 → CPU 再実行も、偽バイナリで検証する。
 
 ## 4. 構成（現状。増やすのは必要になってから）
@@ -116,7 +119,7 @@ v1 の基準（1〜10）を、エンジンの置き換えに合わせて維持�
 4. **サーバー停止・キャンセルの後に、`crispasr` / `crispasr-vk` / `ffmpeg` / `caffeinate` / `bun`（スクリプトが起動したもの）の子プロセスが残らない**（`pgrep` で確認）。GPU 実行中のキャンセル後に、次のジョブが正常に動くこと（GPU が使えない状態に陥らない）。
 5. 90分を超える音声は、エンジンを走らせず「超過」で失敗する。
 6. SRT の最終時刻が、音声の長さを超えない。字幕が 1 個で数分に及ぶような、長すぎる字幕が出ない（上限は `ojf2srt.ts` の仕様に従い、2分サンプルで確認）。
-7. GPU 版が失敗したとき、同じジョブが CPU 版で完了し、完了表示に「CPU（フォールバック）」と出る。キャンセルや長すぎでは再実行しない。
+7. GPU 版が終了コード 0 以外で失敗したとき、同じジョブが CPU 版で完了する。Vulkan が使えず `crispasr-vk` が終了コード 0 のまま CPU で走り終えたとき（GPU 成功のマーカー行がない）は、その結果を採用する。どちらも完了表示に「CPU（フォールバック）」と出る。キャンセルや長すぎでは再実行しない。
 8. 処理時間（段階別）がサーバーのログに出る。
 9. `bun run check` が通る。
 10. 偽バイナリのテストは、実エンジンなしで完結する。
