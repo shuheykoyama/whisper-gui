@@ -1,91 +1,91 @@
-# whisper-gui 指示書（brief）
+# whisper-gui 指示書（brief）— 第2版：CrispASR への置き換えと普段使いの仕上げ
 
-> このファイルは `docs/brief.md` として保存して使う。Claude Code は最初にこのファイル全体を読むこと。
+> このファイルは `docs/brief.md` として保存して使う。Claude Code は最初にこのファイル全体と `bench/README.md` を読むこと。
+> 第1版（whisper-cli で動く最小版）は実装・テスト済み。この版は、その変更点と今回の作業を定める。
 
-## 0. 最初にやること
+## 0. 現状と今回の目的
 
-1. §11 に従って `CLAUDE.md` と `.claude/settings.json` を作成する（`.claude/` が無ければ作る）。
-2. jj で最初のチェンジを作る（`jj describe -m "..."` → `jj new`）。
-3. **実装には入らない。** §10 の形式で「設計案と実装計画」を提示し、私の承認を待つ。
+- **v1 は実装済み**: Bun + htmx 4 の UI、直列キュー、キャンセル、起動時の復元、テスト一式（`test/`）、`bun run check`。文字起こしは `scripts/transcribe.sh` が `whisper-cli`（Whisper large-v3-turbo、CPU）を呼ぶ。
+- **今回の目的**: エンジンを **CrispASR + Cohere Transcribe 2（2B Q8_0）** に置き換え、既定で GPU（Vulkan）を使い、失敗時は CPU 版に切り替える。そのうえで、実際の録音で普段使いできる状態にする。
+- 置き換えの根拠と手順の全体は `bench/README.md`（評価記録）。**この版の §2〜§3 の事実は、そこから転記したもの。** 食い違いがあれば `bench/README.md` を正とし、私に知らせる。
+
+### 最初にやること
+
+1. `CLAUDE.md`、この brief、`bench/README.md` を読む。`jj st` と `jj log` で現状を確認する。
+2. **実装には入らない。** §10 の形式で「設計案と実装計画」を提示し、私の承認を待つ。
 
 ## 1. ゴールと非ゴール
 
-**ゴール**: ブラウザから音声ファイルをアップロードすると、ローカルの whisper.cpp（Whisper large-v3-turbo）で文字起こしし、タイムスタンプ付き SRT を得られる。完全ローカル、単一ユーザー、1台の Mac で完結する。
+**ゴール**: ブラウザから音声ファイルをアップロードすると、ローカルの CrispASR（Cohere Transcribe 2）で文字起こしし、タイムスタンプ付き SRT を得られる。完全ローカル、単一ユーザー、1台の Mac で完結する。日常的に、`bun run start` で起動して使える。
 
-**非ゴール（YAGNI。必要になるまで作らない）**: 認証、DB、複数ユーザー、動画入力、90分超の音声の分割、`.txt` / `.vtt` 出力、言語切替 UI、スレッド数 UI、ドラッグ&ドロップ専用 JS、結果のダイアログ表示・コピーボタン、アップロード進捗、ETA 表示、launchd での常駐化、外部公開、GPU 利用。
+**非ゴール（YAGNI。必要になるまで作らない）**: 認証、DB、複数ユーザー、動画入力、90分超の音声の分割、`.txt` / `.vtt` 出力、言語切替 UI、スレッド数 UI、ドラッグ&ドロップ専用 JS、結果のダイアログ表示・コピーボタン、アップロード進捗、**ETA 表示**（GPU の処理時間が 5〜12.5 分とばらつくため、当てにならない）、launchd での常駐化、外部公開、人名・社名の置換表（別の変更として後で）。
 
-## 2. 環境（検証済みの事実）
+## 2. 環境（検証済みの事実。出典は `bench/README.md`）
 
-- Mac: 2019 16-inch MacBook Pro（Intel i9-9980HK 8コア/16スレッド、32 GB RAM、macOS 26.x）。シェルは fish。ランタイムは mise 管理の Bun 1.4.5、ffmpeg、jj。
-- whisper-cli（CPU ビルド、Metal OFF）: `~/whisper.cpp/build/bin/whisper-cli`
-- モデル: `~/whisper.cpp/models/ggml-large-v3-turbo.bin`
-- VAD モデル: `~/whisper.cpp/models/ggml-silero-v6.2.0.bin`（`convert-silero-vad-to-ggml.py` や `for-tests-*.bin` を使わないこと）
-- 実測: 2分サンプル（`~/Downloads/sample2.wav`）が、本体が冷えている時に約49秒、熱い時に約95秒。熱でスロットリングする（`pmset -g therm` の `CPU_Speed_Limit` が 28〜44% まで下がる）。90分音声の見積もりは約52〜68分（外挿）。2分サンプル実行時のピークメモリは約1.9 GiB。
-- **GPU は不採用（検証済み）**: Metal ビルドは Mac 全体が落ちた。Vulkan ビルドは CPU の約4.3倍遅い。Metal / Vulkan のビルドやフラグを試さないこと。
-- `~/whisper.cpp` は変更しない。
-- 既存の fish 関数 `transcribe_whisper` は別物。触らない。
+- Mac: 2019 16-inch MacBook Pro（Intel i9-9980HK 8コア/16スレッド、Radeon Pro 5600M 8 GB、32 GB RAM、macOS 26.x）。シェルは fish。ランタイムは mise 管理の Bun 1.4.5、ffmpeg、jj。
+- CrispASR v0.8.57。CPU 版は配布バイナリ（`~/.local/opt/crispasr/v0.8.57/`、コマンド名 `crispasr`）、GPU 版は自前ビルドの Vulkan 版（コマンド名 `crispasr-vk`）。**どちらが PATH 上のどこにあり、どう起動しているか（シンボリックリンク、fish の関数など）は未確認。§10 で実機で確認すること。**
+- モデル: `~/.local/share/models/cohere-transcribe-2/cohere-transcribe-2-q8_0.gguf`（2.3 GB）。
+- 実行コマンド（評価で確定した流れ）:
+  1. `crispasr -f <wav> --vad --vad-export-raw <vad.json>`（VAD 区間。CPU 版）
+  2. `bun bench/vadpad.ts <vad.json> > <vadpad.json>`（区間の開始位置の補正）
+  3. `crispasr-vk --gpu-backend vulkan --device 0 -m <q8_0.gguf> -f <wav> -l ja -t 8 --vad-import <vadpad.json> -ojf -of <out>`（失敗時は `crispasr` で同じ引数から Vulkan 関連を除いて実行）
+  4. `bun bench/ojf2srt.ts <out>.json > <out>.srt`（単語タイムスタンプから字幕に区切る）
+- 入力は事前に 16 kHz・モノラルの WAV にする。VAD の区間分割は、認識用（長い区間のまま）と字幕用（④で区切る）を分けている。**この分離は崩さない**（区間を細かくすると精度と速度が落ちる）。
+- 実測（53 分 46 秒の録音）: GPU 298〜749 秒（3回）、CPU 720 秒（1回）。5分の素材では GPU が約 14〜20 倍速、CPU が約 6.4 倍速。**処理時間は同じ条件でも約 2.5 倍ばらつく。**
+- 熱: 全力の負荷で CPU は約 1 分で約 100℃に達し、`CPU_Speed_Limit` が下がる。GPU 実行中も同様に下がる。設定では緩和できないと検証済み（低電力モード、Turbo Boost 無効化系は性能が落ちるため不採用）。**文字起こしの実行中は、他の重い作業が遅くなる前提とする**（GPU 版実行中の他作業への影響は未測定）。
+- Mac の設定: 自動グラフィックス切り替えはオフ（Radeon を常に優先）。`--device 0` が Radeon Pro 5600M、`1` が UHD Graphics 630。
+- **Metal は使わない。** whisper.cpp の Metal ビルドで Mac 全体が落ちた実績がある。Vulkan（MoltenVK 経由）は、CrispASR v0.8.57 の自前ビルドで、53 分の録音を含む複数回の実行で問題が出ていない。ただし、`crispasr-vk` が Metal を使う経路を持つ可能性は否定できないため、GPU 実行中の挙動（ハング、残留プロセス）は §8 で必ず確認する。
+- GPU 版は自前ビルドのため、CrispASR の更新のたびに再ビルドが必要。Homebrew の `vulkan-loader` / `lame` / `opus` に実行時依存し、MoltenVK は 2026-11 に非推奨化された。**CrispASR のチェックアウト、ビルド、モデルは変更しない。**
+- 既存の fish 関数 `transcribe_whisper` は別物。触らない。`~/whisper.cpp` は変更しない（v2 では使わなくなる）。
 
 ## 3. 決定済みの事項（変えたい場合は理由つきで提案し、承認を得る）
 
-- **ランタイム**: Bun + TypeScript（strict、`any` 禁止）。npm CLI は使わない（依存追加は `bun add`）。サーバーの実行時依存はゼロにする。開発用依存は `typescript` と `@types/bun` のみ。
-- **フロント**: 素の HTML + CSS + **htmx 4.0.x（完全固定）**。ビルドなし。`bun add htmx.org@<完全固定>` で入れ、`node_modules/htmx.org/dist/htmx.min.js` をサーバーが直接配信する（コピーは持たない）。
-- **一覧の更新**: `hx-trigger="every 2s"` のポーリング + `hx-swap="outerMorph"`。未完了のジョブがある間だけポーリングし、全て終われば、トリガー属性を外した断片を返して止める。
-- **入力**: 音声のみ。上限は90分（5,400秒）。変換後の WAV のバイト数 ÷ 32,000 で秒数を判定し、超過したらそのジョブを失敗にして理由を表示する。
-- **出力**: SRT のみ（`-osrt`）。
-- **言語**: `ja` 固定。
-- **スレッド数**: 環境変数 `WHISPER_THREADS`（既定 8）。8 未満なら `nice -n 19` を付ける。
-- **実行**: 直列キュー（同時実行は1つ）。
-- **キャンセル**: キュー中のジョブは除去、実行中のジョブは子プロセスを終了する。`whisper-cli` まで確実に落ちること。
-- **保存**
-  - 出力: `~/Downloads/whisper/<yyyymmdd-hhmmss>-<乱数4桁>_<サニタイズした名前>.srt`（フラットな1ファイル）。
-  - 作業領域: 同じボリューム上の `~/.cache/whisper-gui/<id>/`。完了後に出力先へ `rename` で移す。
-  - アップロードの複製と WAV は、成功・失敗・キャンセルのいずれでも削除する。私の元ファイルには触れない。
-  - 起動時: 出力先の `*.srt` を「完了」として一覧に出し、作業領域の残骸を掃除する。失敗したジョブはメモリ上にのみ残す。
-- **サーバー**: `127.0.0.1` のみで listen。ポートは既定 8787（env `PORT`）。`Origin` / `Host` を検査して不一致は 403。`maxRequestBodySize` は 1 GB を明示する。アップロード用のルートはアイドルタイムアウトを延長する（Bun の既定は10秒）。
-- **HTML の生成**: `html` タグ付きテンプレートと `esc()`（1か所）のみ。`innerHTML` と文字列結合は禁止。エラー応答も HTML 断片で返す（htmx 4 は 204 / 304 以外の全応答を swap する）。
-- **結果の表示**: `GET /jobs/:id/srt` を `text/plain; charset=utf-8` で返し、新規タブで開くリンクと、ダウンロードのリンクを出す。
-- **設定**: すべて環境変数で上書きできるようにする（`OUT_DIR`、`WORK_DIR`、`WHISPER_BIN`、`WHISPER_MODEL`、`VAD_MODEL`、`PORT`、`WHISPER_THREADS`、`MAX_SECONDS`）。テストで本物を汚さないため。
+v1 から**変えない**もの（実装済み）: Bun + TypeScript（strict、`any` 禁止、サーバーの実行時依存ゼロ）、htmx 4.0.2 固定とポーリング方式、音声のみ・90分（5,400秒）上限、`ja` 固定、直列キュー、キャンセル（プロセスグループごと終了）、保存場所と名前、起動時の復元、`127.0.0.1` のみで listen と `Origin` / `Host` 検査、HTML の生成（`html` タグと `esc()`）、結果の表示（`GET /jobs/:id/srt`）、設定は環境変数で上書き可能。
 
-## 4. 構成の叩き台（YAGNI で最小に。増やすのは実際に必要になってから）
+**変える・足すもの**:
+
+- **エンジン**: `scripts/transcribe.sh` の中身を、上記 ①〜④ の流れに置き換える。変換と長さの検査（`MAX_SECONDS`、終了コード 3）は今のまま。
+- **GPU が既定、失敗時に CPU へ自動で切り替え**: `crispasr-vk` が 0 以外で終了した場合は、同じジョブを `crispasr` で一度だけ再実行する。ユーザーのキャンセル、長すぎ（終了コード 3）、入力の不備では再実行しない。どちらを使ったか（`gpu` / `cpu` / `cpu-fallback`）をジョブに記録し、完了表示に出す。
+- **処理時間の記録**: ジョブの実処理時間をサーバーのログに出す（段階ごと：変換 / VAD / 認識 / 字幕）。
+- **進捗**: CrispASR の stderr に取れる進捗があれば `<progress>` に使う。なければ、段階（変換 → VAD → 認識 → 字幕）の表示と経過時間のみ（`<progress>` は不定状態）。**進捗の形式は未確認。§10 で実機を確認する。**
+- **`vadpad.ts` / `ojf2srt.ts` の置き場所**: 実行時に必要になるので、`bench/` から `scripts/` へ移す（テストは `test/` へ）。`bench/` は評価用に残す。スクリプトから `bun` を呼ぶときは、サーバーが `process.execPath` を環境変数で渡す案を検討する（PATH に依存しない）。
+- **環境変数**: `WHISPER_BIN` / `WHISPER_MODEL` / `VAD_MODEL` は、`CRISPASR_BIN`（CPU）、`CRISPASR_VK_BIN`（GPU）、`MODEL` 相当に置き換える（名前は計画で提案）。`WHISPER_THREADS`（既定 8）は、意味が合うかを検討して名前を決める。`-t` は減らすと遅くなり CPU 時間も減らない（評価結果）ので、`nice` の扱い（8 未満で `nice -n 19`）は、残す理由があるかを計画で判断する。
+- **テスト用の偽バイナリ**: `test/fake-whisper.sh` に相当する、偽の `crispasr` / `crispasr-vk` を用意し、推論なしの高速テストを維持する。GPU 失敗 → CPU 再実行も、偽バイナリで検証する。
+
+## 4. 構成（現状。増やすのは必要になってから）
 
 ```
-scripts/transcribe.sh   # 1ファイルの変換 + 文字起こし。whisper のフラグの唯一の定義場所
+scripts/transcribe.sh   # 1ファイルの変換 + 文字起こし。エンジンのフラグの唯一の定義場所
+scripts/vadpad.ts       # （bench/ から移動）
+scripts/ojf2srt.ts      # （bench/ から移動）
 src/server.ts           # ルーティング、配信
-src/jobs.ts             # 直列キュー、状態、キャンセル
+src/jobs.ts             # 直列キュー、状態、キャンセル、stderr の読み取り
 src/html.ts             # html テンプレートと esc()
 public/index.html, public/style.css
-test/
+test/                   # bun test。E2E は E2E=1 の時だけ（bun run test:e2e）
+bench/                  # 評価記録（README.md）と計測用スクリプト
 ```
 
-### `scripts/transcribe.sh` の契約
+### `scripts/transcribe.sh` の契約（変更後）
 
 - 使い方: `transcribe.sh <入力ファイル> <作業ディレクトリ>` → 成功時に `<作業ディレクトリ>/out.srt` を作る。
-- bash 3.2 互換（macOS 標準）で書く。`set -euo pipefail`。失敗を握りつぶさない。
-- 変換: `ffmpeg -y -i <in> -vn -map 0:a:0 -ar 16000 -ac 1 -c:a pcm_s16le <wav>`
-- WAV のバイト数 ÷ 32,000 が `MAX_SECONDS`（既定 5400）を超えたら、`whisper-cli` に進まず exit 3 とメッセージを返す。
-- 実行: `caffeinate -i [nice -n 19] whisper-cli -m <model> -f <wav> -l ja -t <N> -mc 0 --vad --vad-model <vad> -osrt -of <作業dir>/out`（進捗用に `-pp` を想定。形式は実機で確認）
-- 終了コード: 0 = 成功、3 = 長すぎ、それ以外 = 失敗。stderr に進捗とエラーを出す。
+- bash 3.2 互換（macOS 標準）。`set -euo pipefail`。失敗を握りつぶさない。
+- 変換、長さの検査（超過は終了コード 3 と「limit of N seconds」を含むメッセージ）は現行のまま。
+- 実行は `caffeinate -i` の配下で行う。子プロセス（`crispasr`、`crispasr-vk`、`bun`、`ffmpeg`）がすべて、キャンセルとサーバー停止（SIGKILL を含む）で消えること。現行の仕組み（プロセスグループ、`KILL_ON_STDIN_EOF`）を維持する。
+- 終了コード: 0 = 成功、3 = 長すぎ、それ以外 = 失敗。stderr に進捗と、失敗時の原因（末尾 5 行が UI に出る）。
+- 出力が空（音声なし）でも、`out.srt`（0 バイト）を作って成功とする。現行の「音声なし」表示と整合させる。
 
-### API
+### API・UI
 
-- `GET /` UI
-- `POST /jobs`（multipart、フィールド名 `file`、複数可）→ 一覧の断片を返す
-- `GET /jobs` 一覧の断片（ポーリング用）
-- `POST /jobs/:id/cancel`
-- `GET /jobs/:id/srt`
-- `GET /htmx.js`
-
-### UI（1画面）
-
-`<input type="file" multiple accept="audio/*">` と、ジョブ一覧（名前・状態・進捗・経過時間・「表示」「ダウンロード」「キャンセル」）。状態は `queued / running / done / failed`。失敗時は stderr の末尾を数行表示する。進捗が取れない場合は `<progress>` を不定状態にし、経過時間のみ出す。
+v1 と同じ。UI に足すのは、段階の表示、使用した実行系（GPU / CPU）、処理時間のみ。画面は 1 枚のまま。
 
 ## 5. 設計原則（判断基準）
 
 - KISS / YAGNI: 必要になるまで作らない。迷ったら小さいほうを選ぶ。
-- DRY は「知識」の重複に適用する。似たコードの重複は許容し、3回目の重複が出てから抽象化する（誤った抽象化より重複のほうが安い）。
+- DRY は「知識」の重複に適用する。似たコードの重複は許容し、3回目の重複が出てから抽象化する。
 - 単一責任は軽く適用する（サーバー = キューと UI、スクリプト = 変換方法）。
 - Gall の法則: 動く最小のものから育てる。
-- Boring technology: 依存を増やさない。新規性は htmx 4 の採用だけに使う。
+- Boring technology: 依存を増やさない。
 - ルールは規約でなく機械で強制する（型、テスト、`bun run check`）。
 - 読み手の負担を優先する。1チェンジ = 1つの論理変更で、diff を小さく保つ。
 
@@ -93,96 +93,78 @@ test/
 
 - 順序は「設計・実装計画の提示 → 私の承認 → 実装」。
 - 実装後は、自分で §8 の動作確認を先に行ってから報告する。画面の見た目は私が目視する。
-- 事実は推測で書かず、公式ドキュメントか実機で確認し、根拠つきで報告する。「調べられなかった」で止まらず、代替手段を試す。
+- 事実は推測で書かず、公式ドキュメント、ソース（CrispASR のソースは ghq 配下にある）、実機で確認し、根拠つきで報告する。「調べられなかった」で止まらず、代替手段を試す。
 - 設計の説明には、代替案・弱点・反論を含める。
 - 返答は日本語。結論を先に、簡潔に。冗長な前置きや末尾の締めの一文は不要。
 
 ## 7. 禁止事項
 
-- `~/whisper.cpp` の変更、GPU / Metal / Vulkan の使用。
-- 1時間級の音声の実行（熱で時間がかかるため、必要なら私に依頼する）。テストの実音声は2分サンプルのみ。
-- `whisper-cli` を同時に複数走らせること。
-- 既存の `~/Downloads/whisper/` 内のファイルの変更・削除。テストは `OUT_DIR` / `WORK_DIR` を一時ディレクトリに向ける。`WHISPER_BIN` を差し替えた疑似バイナリで、推論なしの高速テストも作る。
+- `~/whisper.cpp`、CrispASR のチェックアウト・ビルド・モデルの変更。
+- **Metal の使用**（`--gpu-backend metal` など）。GPU は `crispasr-vk` の Vulkan のみ。
+- 1時間級の音声の実行（熱で時間がかかり、他の作業を妨げるため。必要なら私に依頼する）。テストの実音声は 2 分サンプル（`~/Downloads/sample2.wav`）のみ。
+- 実エンジン（`crispasr` / `crispasr-vk`）を同時に複数走らせること。E2E の前に、残留プロセスがないことを確認する。
+- 既存の `~/Downloads/whisper/` 内のファイルの変更・削除。テストは `OUT_DIR` / `WORK_DIR` を一時ディレクトリに向ける。偽バイナリで、推論なしの高速テストも維持する。
 - `git` コマンド（§9）。
 
 ## 8. 受け入れ基準
 
-1. 2分サンプルが、アップロード → 完了 → SRT の表示・ダウンロードまで通る（実際の `whisper-cli`）。
-2. m4a / mp3 / ogg / flac / wav が変換できる（2分サンプルから `ffmpeg` で生成してテストする）。
-3. 同名ファイルを同時に2回アップロードしても衝突しない。
-4. ファイル名に `<script>` を含めても、実行されず文字として表示される（`bun test` と実ブラウザ）。
-5. ページを再読み込みしても、一覧が復元される（完了分は出力先の SRT から）。
-6. サーバー停止・キャンセルの後に、`whisper-cli` / `ffmpeg` / `caffeinate` の子プロセスが残らない（`pgrep` で確認）。
-7. 90分を超える音声は、`whisper-cli` を走らせず「超過」で失敗する（5,400秒超の無音ファイルを `ffmpeg` で生成してテスト）。
-8. SRT の最終時刻が、音声の長さを超えない（2分サンプルで自動確認。長尺のずれは私が実機で聴き比べる）。
-9. `bun run check` が通る。`check` は、`tsc --noEmit`（strict）、禁止パターンの検査（`: any` / `as any` / `innerHTML` が `src/` に無いこと）、`bun test` を含む。
-10. `127.0.0.1` のみで listen し、`Origin` 不一致の POST が 403 になる。
+v1 の基準（1〜10）を、エンジンの置き換えに合わせて維持する。変更・追加のみ記す。
+
+1. 2分サンプルが、アップロード → 完了 → SRT の表示・ダウンロードまで通る（実際の `crispasr` / `crispasr-vk`）。GPU 経路と、CPU フォールバックの両方で確認する（CPU 側は、GPU 版を失敗させる設定で強制する）。
+2. m4a / mp3 / ogg / flac / wav が変換できる。
+3. 同名ファイルの同時アップロード、XSS、再読み込みでの復元、127.0.0.1 のみ・Origin 検査は、v1 のとおり。
+4. **サーバー停止・キャンセルの後に、`crispasr` / `crispasr-vk` / `ffmpeg` / `caffeinate` / `bun`（スクリプトが起動したもの）の子プロセスが残らない**（`pgrep` で確認）。GPU 実行中のキャンセル後に、次のジョブが正常に動くこと（GPU が使えない状態に陥らない）。
+5. 90分を超える音声は、エンジンを走らせず「超過」で失敗する。
+6. SRT の最終時刻が、音声の長さを超えない。字幕が 1 個で数分に及ぶような、長すぎる字幕が出ない（上限は `ojf2srt.ts` の仕様に従い、2分サンプルで確認）。
+7. GPU 版が失敗したとき、同じジョブが CPU 版で完了し、完了表示に「CPU（フォールバック）」と出る。キャンセルや長すぎでは再実行しない。
+8. 処理時間（段階別）がサーバーのログに出る。
+9. `bun run check` が通る。
+10. 偽バイナリのテストは、実エンジンなしで完結する。
+
+私が実機で行うこと（Claude Code は依頼しない）: 実際の録音（30〜60分）での完走、SRT の聴き比べ、GPU 実行中の他作業への影響の体感。
 
 ## 9. VCS は jj のみ
 
-- 現在のリポジトリは jj の colocated（`.jj` と `.git` が共存）。Claude Code は git リポジトリとして認識するが、**git コマンドは使わない**。
+- 現在のリポジトリは jj の colocated（`.jj` と `.git` が共存）。**git コマンドは使わない**。
 - 使うコマンド: 状態 `jj st`、差分 `jj diff`、履歴 `jj log`、説明 `jj describe -m "..."`、次へ `jj new`。
-- remote は無い。push しない。`.gitignore` は jj も尊重する（`node_modules/` などを書く）。
-- コミットメッセージの書き方は、最初の計画の「確認したい点」に含めて私に聞く。
+- remote は無い。push しない。`.gitignore` は jj も尊重する。
+- コミットメッセージの書き方は、これまでの履歴（`jj log`）に合わせる。
 
 ## 10. 最初の応答に含める内容（実装はまだしない）
 
-1. **実機・ドキュメントで確認した事実**（下記を調べた結果。根拠つき）
-   - `whisper-cli -pp` の stderr の形式（進捗%）。取れない場合の代替。
-   - Bun の `maxRequestBodySize` の既定値と、`formData()` のメモリ挙動（1 GB 上限の動作）。
-   - 固定する htmx 4.0.x の具体的なバージョン（レジストリで確認。公式のインストールページは beta2 のままで古い）。
-   - ポーリング停止の方式（トリガー属性を外す方式と HTTP 286 のどちらが動くか。公式ドキュメントの記述が割れている）。
-   - アップロード用ルートのアイドルタイムアウトの延長方法。
-   - 子プロセス（caffeinate / nice 経由の `whisper-cli`）を確実に終了させる方法。
-2. **設計案**: ファイル構成、API、状態遷移、エラー処理。
-3. **代替案・弱点・反論**: 主要な決定ごとに、少なくとも1つ。
-4. **実装ステップ**: 1ステップ = 1チェンジ。各ステップの検証方法つき。
-5. **私に確認したい点**: コミットメッセージの慣習など。
+1. **実機・ソースで確認した事実**（根拠つき）
+   - `crispasr` と `crispasr-vk` の実体パス、起動方法（PATH、シンボリックリンク、fish の関数や環境変数）、実行時依存（Homebrew の dylib、Vulkan の ICD の指定など）。bash から（サーバーが spawn する形で）起動できること。
+   - CrispASR の stderr の形式（進捗として使える行があるか。なければ、段階表示のみにする案）。2分サンプルで、各段階の stderr を採取して示す。
+   - `--vad` の VAD モデルの指定・既定値（①で必要なモデルの有無）。
+   - Vulkan が使えないとき（デバイスなし、ドライバ不具合）の `crispasr-vk` の終了コードと挙動。フォールバックの判定条件に使う。
+   - GPU 実行中にキャンセルしたときの後始末（プロセス、GPU の状態）。
+   - `ojf2srt.ts` が、単語が 0 個のときに空の SRT を出すか。
+   - モデルの読み込み時間、メモリと VRAM の使用量（2分サンプルで、実行ごとの読み込みが許容できるか）。
+2. **設計案**: ファイル構成、環境変数、状態遷移、エラー処理、フォールバック、進捗の扱い。
+3. **代替案・弱点・反論**: 主要な決定ごとに、少なくとも 1 つ（例: 常駐ワーカーとしてモデルを保持する案、フォールバックの条件、スクリプトと TS のどちらにパイプラインを置くか）。
+4. **既存テストへの影響の一覧**（`transcribe.test.ts` の固定フラグ、`fake-whisper.sh`、`jobs.test.ts` の進捗・stderr の期待など）。
+5. **実装ステップ**: 1 ステップ = 1 チェンジ。各ステップの検証方法つき。
+6. **私に確認したい点**。
 
-## 11. ブートストラップ
+## 11. `CLAUDE.md` の更新（実装の最初のチェンジで行う）
 
-### `CLAUDE.md`（このまま作成する）
+現行の「禁止」を、次のとおりに置き換える。ほかは変えない。
 
 ```markdown
-# whisper-gui
-
-ローカル完結の文字起こし GUI（Bun + TypeScript + htmx 4 + whisper.cpp）。仕様は docs/brief.md。
-
-## VCS は jj のみ（最重要）
-- jj の colocated リポジトリ（.jj と .git）。git リポジトリと表示されるが、git コマンドは使わない（.claude/settings.json で拒否）。
-- 状態 `jj st` / 差分 `jj diff` / 履歴 `jj log` / 説明 `jj describe -m` / 次へ `jj new`
-- 1チェンジ = 1論理変更。push しない。
-
-## 技術
-- Bun + TypeScript strict、`any` 禁止。サーバー実行時依存ゼロ。npm CLI は使わない（`bun add`）。
-- HTML は `html` タグ付きテンプレートと `esc()` のみ。`innerHTML`・文字列結合は禁止。
-- Whisper のフラグは scripts/transcribe.sh だけに書く。
-
 ## 禁止
-- ~/whisper.cpp の変更、GPU / Metal / Vulkan の使用、1時間級の音声の実行。
+
+- ~/whisper.cpp、CrispASR のチェックアウト・ビルド・モデルの変更。
+- Metal の使用（GPU は crispasr-vk の Vulkan のみ）。1時間級の音声の実行。
 - 既存の ~/Downloads/whisper/ 内のファイルの変更・削除。
-- テストの実音声は2分サンプルのみ。whisper-cli を同時に複数走らせない。
-
-## 検証
-- `bun run check`（tsc strict + 禁止パターン + bun test）。
-- 不確実なことは推測せず調べ、根拠つきで報告する。
+- テストの実音声は2分サンプルのみ。実エンジン（crispasr / crispasr-vk）を同時に複数走らせない。
 ```
 
-### `.claude/settings.json`（出発点。構文は公式ドキュメントで確認して調整する）
+また「技術」の `Whisper のフラグは scripts/transcribe.sh だけに書く。` は、`エンジンのフラグは scripts/transcribe.sh だけに書く。` に直す。
 
-```json
-{
-  "permissions": {
-    "deny": ["Bash(git *)"]
-  }
-}
-```
+## 12. 参考
 
-作成後、`/permissions` で反映を確認し、`git status` が拒否されることを実際に試す。反映されない場合は私に再起動を依頼する。拒否ルールが効かない既知の報告もあるため、`CLAUDE.md` の記述と両方で守る。
-
-## 12. 参考 URL（実装前に再確認する）
-
-- htmx 4: https://four.htmx.org/patterns/polling ／ https://four.htmx.org/patterns/progress-bar/ ／ https://four.htmx.org/patterns/file-upload ／ https://four.htmx.org/docs/morphing-swaps-guide ／ https://four.htmx.org/docs/get-started/installation
+- 評価記録: `bench/README.md`（コマンド、測定結果、熱の調査、未解決事項）
+- CrispASR: https://github.com/CrispStrobe/CrispASR（v0.8.57）
+- htmx 4: https://four.htmx.org/patterns/polling ／ https://four.htmx.org/patterns/progress-bar/ ／ https://four.htmx.org/patterns/file-upload
 - Bun の HTTP サーバー: https://bun.com/docs/runtime/http/server
 - jj と Git の互換性: https://docs.jj-vcs.dev/latest/git-compatibility/
-- Claude Code の権限: https://code.claude.com/docs/en/permissions
