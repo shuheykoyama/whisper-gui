@@ -311,6 +311,17 @@ test("other Host names and cross-origin reads are refused", async () => {
   expect((await get({ host: `localhost:${server.port}` })).status).toBe(200);
 });
 
+test.each(["/", "/style.css", "/app.js", "/htmx.js", "/fonts/400.css"])(
+  "the static route %s refuses another Host and another Origin",
+  async (path) => {
+    const server = await start();
+
+    expect((await fetch(server.url + path, { headers: { host: `evil.example:${server.port}` } })).status).toBe(403);
+    expect((await fetch(server.url + path, { headers: { origin: "http://evil.example" } })).status).toBe(403);
+    expect((await fetch(server.url + path)).status).toBe(200);
+  },
+);
+
 test("unknown routes and ids are 404 fragments", async () => {
   const server = await start();
 
