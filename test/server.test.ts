@@ -206,10 +206,13 @@ test("unknown routes and ids are 404 fragments", async () => {
   expect((await server.post("/jobs/x/cancel")).status).toBe(200);
 });
 
+const fontPackage = "node_modules/@fontsource/line-seed-jp";
+
 test.each([
-  ["/", "public/index.html", "text/html"],
   ["/style.css", "public/style.css", "text/css"],
   ["/htmx.js", "node_modules/htmx.org/dist/htmx.min.js", "text/javascript"],
+  ["/fonts/400.css", `${fontPackage}/400.css`, "text/css"],
+  ["/fonts/700.css", `${fontPackage}/700.css`, "text/css"],
 ])("serves %s", async (path, file, type) => {
   const server = await start();
 
@@ -217,6 +220,38 @@ test.each([
 
   expect(response.headers.get("content-type")).toStartWith(type);
   expect(await response.text()).toBe(await Bun.file(join(root, file)).text());
+});
+
+test("the page states the limits the server enforces", async () => {
+  const defaults = await (await fetch(`${(await start()).url}/`)).text();
+  const custom = await (await fetch(`${(await start({ MAX_SECONDS: "120" })).url}/`)).text();
+
+  expect(defaults).toContain("<title>mojiokoshi</title>");
+  expect(defaults).toContain("最大90分 / 1GiB");
+  expect(custom).toContain("最大2分 / 1GiB");
+  expect(defaults).not.toContain("{{");
+});
+
+test("serves the font slices the stylesheet names, and nothing else of the package", async () => {
+  const server = await start();
+  const css = await (await fetch(`${server.url}/fonts/400.css`)).text();
+  const slice = /url\(\.\/(files\/[a-z0-9-]+-400-normal\.woff2)\)/.exec(css)![1]!;
+
+  const font = await fetch(`${server.url}/fonts/${slice}`);
+
+  expect(font.headers.get("content-type")).toBe("font/woff2");
+  expect(new TextDecoder().decode((await font.bytes()).slice(0, 4))).toBe("wOF2");
+  for (const path of [
+    "/fonts/300.css",
+    "/fonts/package.json",
+    "/fonts/files/line-seed-jp-0-400-normal.woff",
+    "/fonts/files/line-seed-jp-0-300-normal.woff2",
+    "/fonts/files/..%2f..%2fpackage.json",
+    "/fonts/files/line-seed-jp-nope-400-normal.woff2",
+    "/fonts/../../package.json",
+  ]) {
+    expect((await fetch(server.url + path)).status).toBe(404);
+  }
 });
 
 test("listens on 127.0.0.1 only", async () => {

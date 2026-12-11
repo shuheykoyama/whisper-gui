@@ -1,98 +1,441 @@
+/* Names follow Obsidian's CSS variables (docs.obsidian.md, CSS variables, Colors). */
 :root {
-  color-scheme: light dark;
-  --line: light-dark(#d4d4d8, #3f3f46);
-  --muted: light-dark(#5f5f68, #a1a1aa);
-  --danger: light-dark(#b91c1c, #fca5a5);
+  color-scheme: dark;
+  --color-base-00: #1c1c1c;
+  --color-base-20: #282828;
+  --color-base-30: #333333;
+  --color-base-40: #555555;
+  --color-base-50: #666666;
+  --color-base-70: #b3b3b3;
+  --color-base-100: #dadada;
+  --color-accent: hsl(258 88% 66%);
+  --color-green: #44cf6e;
+  --color-red: #fb464c;
+}
+
+[hidden] {
+  display: none !important;
 }
 
 body {
   margin: 0;
-  font-family: system-ui, sans-serif;
-  line-height: 1.6;
+  background: var(--color-base-20);
+  color: var(--color-base-100);
+  font-family: "LINE Seed JP", -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
 }
 
 main {
-  max-width: 44rem;
-  margin-inline: auto;
-  padding: 1.5rem 1rem;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 48px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
 }
 
-form {
-  display: grid;
-  justify-items: start;
-  gap: 0.5rem;
+h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
 }
 
-input,
-button {
-  font: inherit;
-}
-
-input {
-  max-width: 100%;
-}
-
-button {
-  padding: 0.25rem 0.9rem;
+h2 {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: var(--color-base-70);
 }
 
 p {
-  margin-block: 0.25rem;
+  margin: 0;
 }
 
-.hint,
-.note,
-.state,
-li span {
-  color: var(--muted);
+button {
+  font: inherit;
+  cursor: pointer;
 }
 
-ul {
-  padding: 0;
-  list-style: none;
-}
-
-li {
-  padding-block: 0.75rem;
-  border-top: 1px solid var(--line);
-}
-
-.state,
-li span {
-  white-space: nowrap;
-}
-
-.stages span + span::before {
-  content: " → ";
-  font-weight: normal;
-}
-
-.stages .current {
-  font-weight: bold;
-}
-
-/* long file names and error lines must not widen the page */
-li strong {
-  overflow-wrap: anywhere;
+button:hover {
+  filter: brightness(1.15);
 }
 
 pre {
-  margin-block: 0.25rem;
-  font-size: 0.85rem;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* buttons */
+
+.btn,
+#jobs li button {
+  border: 1px solid var(--color-base-40);
+  background: var(--color-base-20);
+  color: var(--color-base-100);
+  border-radius: 8px;
+  padding: 6px 14px;
+  min-height: 44px;
+}
+
+.btn-primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: #ffffff;
+  font-weight: 700;
+  padding: 6px 20px;
+}
+
+.link {
+  background: none;
+  border: 0;
+  padding: 10px 0;
+  min-height: 44px;
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 700;
+}
+
+a.link {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* upload */
+
+.upload {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.zone {
+  position: relative;
+  border: 2px dashed var(--color-base-50);
+  border-radius: 12px;
+  background: var(--color-base-00);
+  padding: 32px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.zone:focus-within {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* the real input lies over the whole zone, so a click or a drop anywhere in it works without JS */
+.zone-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.zone-title {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.zone-hint {
+  font-size: 13px;
+  color: var(--color-base-70);
+}
+
+.zone .btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 10px 20px;
+  margin-top: 4px;
+}
+
+.picked {
+  background: var(--color-base-00);
+  border: 1px solid var(--color-base-30);
+  border-radius: 10px;
+  padding: 8px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.picked-info {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+.picked-label {
+  font-size: 13px;
+  color: var(--color-base-70);
+}
+
+.picked-names {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.picked-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+/* job list */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card {
+  background: var(--color-base-00);
+  border: 1px solid var(--color-base-30);
+  border-radius: 10px;
+  padding: 8px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.card-running {
+  padding: 16px;
+  gap: 12px;
+}
+
+.card-queued {
+  padding: 8px 16px;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.card-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.card-actions {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+
+.badge {
+  border: 1px solid;
+  border-radius: 6px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.badge-ok {
+  color: var(--color-green);
+}
+
+.badge-fail {
+  color: var(--color-red);
+}
+
+.badge-muted {
+  color: var(--color-base-70);
+  border-color: var(--color-base-40);
+  font-weight: 400;
+}
+
+.stage-toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--color-accent);
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--color-base-40);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+
+.stage-list {
+  margin: 8px 0 0 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: var(--color-base-70);
+}
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: -12px;
+}
+
+.bar {
+  flex: 1;
+  height: 8px;
+  background: var(--color-base-30);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 8px;
+  background: var(--color-accent);
+}
+
+.progress-label {
+  font-size: 13px;
+  color: var(--color-base-70);
+  white-space: nowrap;
+}
+
+.srt {
+  margin: 0;
+  background: var(--color-base-20);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-base-100);
+}
+
+.log {
+  margin: 0;
+  background: var(--color-base-20);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: grid;
+  grid-template-columns: 7em 1fr;
+  gap: 6px 12px;
+  font-size: 13px;
+}
+
+.log dt {
+  color: var(--color-base-70);
+}
+
+.log dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.more {
+  align-self: center;
+}
+
+/* the job list as it is rendered today: one list of cards */
+
+#jobs ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#jobs li {
+  background: var(--color-base-00);
+  border: 1px solid var(--color-base-30);
+  border-radius: 10px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+#jobs li strong {
+  overflow-wrap: anywhere;
+}
+
+#jobs li span {
+  color: var(--color-base-70);
+  white-space: nowrap;
+}
+
+#jobs li .stages .current {
+  color: var(--color-accent);
+  font-weight: 700;
+}
+
+#jobs li .stages span + span::before {
+  content: " → ";
+}
+
+#jobs li pre {
+  margin: 0;
+  font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.failed .state,
-.failed pre,
-[role="alert"] {
-  color: var(--danger);
-}
-
-progress {
+#jobs li progress {
   width: min(100%, 20rem);
+  accent-color: var(--color-accent);
 }
 
-li a {
-  margin-right: 1rem;
+#jobs li a {
+  color: var(--color-accent);
+  font-weight: 700;
+  text-underline-offset: 3px;
+  margin-right: 16px;
+}
+
+#jobs li.failed .state,
+#jobs li.failed pre,
+#jobs [role="alert"] {
+  color: var(--color-red);
 }

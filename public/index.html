@@ -5,20 +5,30 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mojiokoshi</title>
 <link rel="icon" href="data:,">
+<link rel="stylesheet" href="/fonts/400.css">
+<link rel="stylesheet" href="/fonts/700.css">
 <link rel="stylesheet" href="/style.css">
 <script src="/htmx.js" defer></script>
 </head>
 <body>
 <main>
-<h1>文字起こし</h1>
-<form hx-post="/jobs" hx-target="#jobs" hx-swap="outerMorph" hx-encoding="multipart/form-data"
+<h1>mojiokoshi</h1>
+<form class="upload" hx-post="/jobs" hx-target="#jobs" hx-swap="outerMorph" hx-encoding="multipart/form-data"
   hx-disable="find button" hx-on::after:request="if (ctx.response.status < 400) this.reset()">
-<label for="file">音声ファイル（複数選択可）</label>
-<input id="file" type="file" name="file" accept="audio/*" multiple required>
-<button>文字起こしする</button>
-<p class="hint">1回のアップロードは合計1 GBまで。音声の長さは90分まで。</p>
+<div class="zone">
+<input id="file" class="zone-input" type="file" name="file" accept="audio/*" multiple required aria-label="音声ファイル">
+<div class="zone-title">音声ファイルをここに落とす</div>
+<div class="zone-hint">m4a / mp3 / ogg / flac / wav　・　{{limits}}</div>
+<span class="btn" aria-hidden="true">ファイルを選ぶ</span>
+</div>
+<div class="picked">
+<div class="picked-info" hidden><span class="picked-label">選択中</span><span class="picked-names"></span></div>
+<div class="picked-actions">
+<button type="reset" class="btn">取り消し</button>
+<button class="btn btn-primary">開始</button>
+</div>
+</div>
 </form>
-<h2>ジョブ</h2>
 <div id="jobs" hx-get="/jobs" hx-trigger="load" hx-swap="outerMorph"></div>
 </main>
 </body>

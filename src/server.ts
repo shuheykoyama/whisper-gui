@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { html } from "./html.ts";
+import { esc, html } from "./html.ts";
 import { createQueue, type Engine, type Job, type JobState, type Stage } from "./jobs.ts";
 
 const root = resolve(import.meta.dir, "..");
@@ -25,10 +25,17 @@ const outDir = resolve(process.env.OUT_DIR || join(root, "output"));
 const workDir = resolve(process.env.WORK_DIR || join(homedir(), ".cache", "mojiokoshi"));
 
 const staticFiles = new Map([
-  ["GET /", "public/index.html"],
   ["GET /style.css", "public/style.css"],
   ["GET /htmx.js", "node_modules/htmx.org/dist/htmx.min.js"],
 ]);
+
+// the limits in the page come from the same constants the server enforces
+const limits = `最大${Math.round(maxSeconds / 60)}分 / ${maxUploadBytes / 1024 ** 3}GiB`;
+const indexPage = (await Bun.file(join(root, "public", "index.html")).text()).replace("{{limits}}", () => esc(limits));
+
+// LINE Seed JP: its two stylesheets and their woff2 slices, and nothing else of the package
+const fontRoute = /^\/fonts\/((?:400|700)\.css|files\/line-seed-jp-[a-z0-9-]+-(?:400|700)-normal\.woff2)$/;
+const fontDir = join(root, "node_modules", "@fontsource", "line-seed-jp");
 
 const queue = createQueue({
   outDir,
@@ -166,6 +173,9 @@ const server = Bun.serve({
 
     const file = staticFiles.get(route);
     if (file) return new Response(Bun.file(join(root, file)));
+    if (route === "GET /") return new Response(indexPage, { headers: { "content-type": "text/html; charset=utf-8" } });
+    const font = request.method === "GET" ? fontRoute.exec(pathname) : null;
+    if (font && (await Bun.file(join(fontDir, font[1]!)).exists())) return new Response(Bun.file(join(fontDir, font[1]!)));
     if (route === "GET /jobs") return fragment(jobList());
     if (route === "POST /jobs") {
       server.timeout(request, uploadIdleSeconds);
