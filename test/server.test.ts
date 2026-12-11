@@ -28,6 +28,11 @@ async function start(env: Record<string, string> = {}) {
 }
 
 const count = (text: string, part: string) => text.split(part).length - 1;
+/** The hx-post paths of one kind in a job list, in page order. */
+const posts = (list: string, kind: string) =>
+  [...list.matchAll(new RegExp(`hx-post="([^"]+/${kind})"`, "g"))].map((match) => match[1]!);
+const done = (server: { list: () => Promise<string> }, jobs = 1) =>
+  waitFor(async () => count(await server.list(), 'data-state="done"') === jobs);
 const running = (runs: number) => waitFor(async () => (await engineRuns(box.env.FAKE_LOG)).length === runs);
 
 test("an empty list does not poll", async () => {
@@ -47,13 +52,13 @@ test("uploads are transcribed, polled until finished, and served as plain text",
   const uploaded = await response.text();
 
   expect(response.status).toBe(200);
-  expect(count(uploaded, "<li ")).toBe(2);
+  expect(count(uploaded, 'data-state="')).toBe(2);
   expect(uploaded).toContain('hx-trigger="every 2s"');
-  await waitFor(async () => count(await server.list(), 'class="done"') === 2);
-  const done = await server.list();
-  expect(done).not.toContain("hx-trigger");
-  expect(done).toMatch(/download="\d{8}-\d{6}-\d{4}_会議\.srt"/);
-  const links = [...done.matchAll(/href="(\/jobs\/[^"]+\/srt)" target="_blank"/g)].map((match) => match[1]);
+  await done(server, 2);
+  const finished = await server.list();
+  expect(finished).not.toContain("hx-trigger");
+  expect(finished).toMatch(/download="\d{8}-\d{6}-\d{4}_会議\.srt"/);
+  const links = [...finished.matchAll(/href="(\/jobs\/[^"]+\/srt)" download=/g)].map((match) => match[1]);
   expect(new Set(links).size).toBe(2);
 
   const srt = await fetch(server.url + links[0]);
@@ -63,30 +68,166 @@ test("uploads are transcribed, polled until finished, and served as plain text",
   expect(await srt.text()).toContain("こんにちは");
 });
 
-test("a running job shows its stage, and a finished one shows the engine that did the work", async () => {
-  const server = await start({ FAKE_SLEEP: "1" });
-  await server.upload([[audio, "a.wav"]]);
+test("the list has a section per state, only for states that have jobs, and queued jobs in running order", async () => {
+  const server = await start({ FAKE_SLEEP: "30" });
+  expect(await server.list()).not.toContain("<h2>");
+  await server.upload([[audio, "first.wav"], [audio, "second.wav"], [audio, "third.wav"]]);
+  await running(1);
 
-  await waitFor(async () => /class="current"[^>]*>認識</.test(await server.list()));
-  expect(await server.list()).toMatch(/変換<\/span><span>VAD<\/span><span class="current" aria-current="step">認識<\/span><span>字幕/);
-  await waitFor(async () => (await server.list()).includes('class="done"'));
-  expect(await server.list()).toContain(">GPU</span>");
+  const list = await server.list();
+
+  expect(list).toContain("<h2>実行中</h2>");
+  expect(list).toContain("<h2>待機中</h2>");
+  expect(list).not.toContain("<h2>完了</h2>");
+  expect(list.indexOf("first.wav")).toBeLessThan(list.indexOf("second.wav"));
+  expect(list.indexOf("second.wav")).toBeLessThan(list.indexOf("third.wav"));
 });
 
-test.each([["fail"], ["silent-cpu"]])("a job that ran on the CPU instead of the GPU says so (%s)", async (mode) => {
-  const server = await start({ FAKE_GPU: mode });
+test("a running job shows one overall progress bar with the elapsed time, and the engine once it is known", async () => {
+  const server = await start({ FAKE_SLEEP: "2" });
   await server.upload([[audio, "a.wav"]]);
 
-  await waitFor(async () => (await server.list()).includes('class="done"'));
+  await waitFor(async () => (await server.list()).includes("Cohere Transcribe 2（GPU）で音声認識しています…"));
 
-  expect(await server.list()).toContain("CPU（フォールバック）");
+  const list = await server.list();
+  expect(list).toMatch(/role="progressbar" aria-label="全体の進捗" aria-valuenow="\d+" aria-valuemin="0" aria-valuemax="100"/);
+  expect(list).toMatch(/<div class="progress-label">\d+%（\d+:\d\d）<\/div>/);
+  expect(list).toContain('class="spinner" aria-hidden="true"');
+});
+
+test("the stage list stays open across polls until it is toggled shut", async () => {
+  const server = await start({ FAKE_SLEEP: "3" });
+  await server.upload([[audio, "a.wav"]]);
+  await waitFor(async () => (await server.list()).includes("（GPU）で音声認識しています…"));
+  expect(await server.list()).not.toContain('class="stage-list"');
+
+  const opened = await (await server.post(posts(await server.list(), "toggle/stages")[0]!)).text();
+  await Bun.sleep(300);
+  const polled = await server.list();
+
+  for (const list of [opened, polled]) {
+    expect(list).toContain('class="stage-toggle" aria-expanded="true"');
+    expect(list).toContain("音声の 16 kHz モノラル WAV への変換完了！");
+    expect(list).toContain("VAD（Silero）による発話区間の検出完了！");
+    // the summary and the list both end with the running stage
+    expect(count(list, "Cohere Transcribe 2（GPU）で音声認識しています…")).toBe(2);
+  }
+  const closed = await (await server.post(posts(polled, "toggle/stages")[0]!)).text();
+  expect(closed).not.toContain('class="stage-list"');
+});
+
+test("a finished job offers 開く, ログを見る and 保存, and opens its SRT inside the page", async () => {
+  const server = await start({ FAKE_SRT: "こんにちは" });
+  await server.upload([[audio, "a.wav"]]);
+  await done(server);
+
+  const list = await server.list();
+  for (const label of ["開く", "ログを見る"]) expect(list).toContain(`>${label}</button>`);
+  expect(list).toMatch(/<a class="link" href="[^"]+\/srt" download="[^"]+\.srt">保存<\/a>/);
+  expect(list).toContain('<span class="badge badge-ok">成功</span>');
+  expect(list).not.toContain('class="srt"');
+
+  const opened = await (await server.post(posts(list, "toggle/srt")[0]!)).text();
+  // the arrow of the time line is text, so it is escaped like all text
+  expect(opened).toContain('<pre class="srt">1\n00:00:00,000 --&gt; 00:00:01,000\nこんにちは');
+  expect(opened).toContain(">閉じる</button>");
+  expect(await server.list()).toContain('class="srt"');
+  const closed = await (await server.post(posts(opened, "toggle/srt")[0]!)).text();
+  expect(closed).not.toContain('class="srt"');
+});
+
+test("the SRT view and the log escape markup in the transcript, the error and the name", async () => {
+  const hostile = "<script>alert(1)</script>";
+  const server = await start({ FAKE_SRT: hostile });
+  await server.upload([[audio, "<img src=x onerror=1>.wav"]]);
+  await done(server);
+  const finished = await server.list();
+  await server.post(posts(finished, "toggle/srt")[0]!);
+
+  const withSrt = await server.list();
+  expect(withSrt).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  expect(withSrt).toContain("&lt;img src=x onerror=1&gt;.wav");
+  for (const body of [finished, withSrt]) {
+    expect(body).not.toContain("<script");
+    expect(body).not.toContain("<img");
+  }
+
+  const failing = await start({ FAKE_EXIT: "10", FAKE_ERROR: "<b onclick=1>boom</b>" });
+  await failing.upload([[audio, "a.wav"]]);
+  await waitFor(async () => (await failing.list()).includes('data-state="failed"'));
+  const log = await (await failing.post(posts(await failing.list(), "toggle/log")[0]!)).text();
+  expect(log).toContain("&lt;b onclick=1&gt;boom&lt;/b&gt;");
+  expect(log).not.toContain("<b onclick");
+});
+
+test("the log of a success says which engine did the work and where the time went", async () => {
+  const server = await start();
+  await server.upload([[audio, "a.wav"]]);
+  await done(server);
+
+  const log = await (await server.post(posts(await server.list(), "toggle/log")[0]!)).text();
+
+  expect(log).toContain('<dl class="log">');
+  expect(log).toContain("<dt>結果</dt><dd>成功</dd>");
+  expect(log).toContain("<dt>実行系</dt><dd>GPU</dd>");
+  expect(log).toMatch(/<dt>処理時間<\/dt><dd>合計 \d+:\d\d<\/dd>/);
+  expect(log).toMatch(/<dt><\/dt><dd>変換 \d+:\d\d \/ VAD \d+:\d\d \/ 音声認識 \d+:\d\d \/ 字幕作成 \d+:\d\d<\/dd>/);
+  expect(log).toContain(">ログを閉じる</button>");
+});
+
+test.each([
+  ["fail", "GPU での実行が失敗したため、CPU で再実行しました"],
+  ["silent-cpu", "GPU を使えなかったため、CPU で処理しました"],
+])("the log of a job that ran on the CPU gives the reason (%s)", async (mode, reason) => {
+  const server = await start({ FAKE_GPU: mode });
+  await server.upload([[audio, "a.wav"]]);
+  await done(server);
+
+  const log = await (await server.post(posts(await server.list(), "toggle/log")[0]!)).text();
+
+  expect(log).toContain("<dt>実行系</dt><dd>CPU（フォールバック）</dd>");
+  expect(log).toContain(`<dt></dt><dd>${reason}</dd>`);
+});
+
+test("a failed job has a 失敗 badge and only the log button, and its log names the stage", async () => {
+  const server = await start({ FAKE_EXIT: "10" });
+  await server.upload([[audio, "a.wav"]]);
+  await waitFor(async () => (await server.list()).includes('data-state="failed"'));
+
+  const list = await server.list();
+  expect(list).toContain('<span class="badge badge-fail">失敗</span>');
+  expect(list).toContain(">ログを見る</button>");
+  expect(list).not.toContain(">開く</button>");
+  expect(list).not.toContain(">保存</a>");
+
+  const log = await (await server.post(posts(list, "toggle/log")[0]!)).text();
+  expect(log).toContain("<dt>失敗した段階</dt><dd>音声認識</dd>");
+  expect(log).toContain("error: crispasr exited with status 10</dd>");
+});
+
+test("only the running job asks for confirmation, and cancelling removes jobs", async () => {
+  const server = await start({ FAKE_SLEEP: "30" });
+  const list = await (await server.upload([[audio, "first.wav"], [audio, "second.wav"]])).text();
+  await running(1);
+  const current = await server.list();
+  expect(count(current, ">キャンセル</button>")).toBe(2);
+  expect(count(current, "hx-confirm=")).toBe(1);
+  const [first, second] = posts(current, "cancel");
+  expect(list).toContain("first.wav");
+
+  expect(await (await server.post(second!)).text()).not.toContain("second.wav");
+  const after = await (await server.post(first!)).text();
+
+  expect(after).toContain("ジョブはありません");
+  expect(after).not.toContain("hx-trigger");
+  expect(isAlive((await engineRuns(box.env.FAKE_LOG))[0]!.pid)).toBe(false);
 });
 
 test("markup in a file name is shown as text, before and after a restart", async () => {
   const name = '<img src=x onerror="alert(1)">.wav';
   const first = await start();
   await first.upload([[audio, name]]);
-  await waitFor(async () => (await first.list()).includes('class="done"'));
+  await waitFor(async () => (await first.list()).includes('data-state="done"'));
   const live = await first.list();
   await first.stop();
 
@@ -101,7 +242,7 @@ test("markup in a file name is shown as text, before and after a restart", async
 test("a silent result is marked, served empty, and still marked after a restart", async () => {
   const first = await start({ FAKE_SRT: "empty" });
   await first.upload([[audio, "quiet.wav"]]);
-  await waitFor(async () => (await first.list()).includes('class="done"'));
+  await waitFor(async () => (await first.list()).includes('data-state="done"'));
   expect(await first.list()).toContain("音声なし");
   await first.stop();
 
@@ -121,31 +262,6 @@ test("a restored file with an unusual name can be opened", async () => {
   const link = /href="(\/jobs\/[^"]+\/srt)"/.exec(await server.list())![1];
 
   expect(await (await fetch(server.url + link)).text()).toBe("1\n");
-});
-
-test("a failed job shows the end of stderr", async () => {
-  const server = await start({ FAKE_EXIT: "10" });
-  await server.upload([[audio, "a.wav"]]);
-
-  await waitFor(async () => (await server.list()).includes('class="failed"'));
-
-  expect(await server.list()).toContain("error: crispasr exited with status 10</pre>");
-});
-
-test("only the running job asks for confirmation, and cancelling removes jobs", async () => {
-  const server = await start({ FAKE_SLEEP: "30" });
-  const list = await (await server.upload([[audio, "first.wav"], [audio, "second.wav"]])).text();
-  await running(1);
-  expect(count(list, ">キャンセル</button>")).toBe(2);
-  expect(count(list, "hx-confirm=")).toBe(1);
-  const [second, first] = [...list.matchAll(/hx-post="([^"]+\/cancel)"/g)].map((match) => match[1]!);
-
-  expect(await (await server.post(second!)).text()).not.toContain("second.wav");
-  const after = await (await server.post(first!)).text();
-
-  expect(after).toContain("ジョブはありません");
-  expect(after).not.toContain("hx-trigger");
-  expect(isAlive((await engineRuns(box.env.FAKE_LOG))[0]!.pid)).toBe(false);
 });
 
 test("a request without a file is a 400 that keeps the list", async () => {
@@ -211,6 +327,7 @@ const fontPackage = "node_modules/@fontsource/line-seed-jp";
 test.each([
   ["/style.css", "public/style.css", "text/css"],
   ["/htmx.js", "node_modules/htmx.org/dist/htmx.min.js", "text/javascript"],
+  ["/app.js", "public/app.js", "text/javascript"],
   ["/fonts/400.css", `${fontPackage}/400.css`, "text/css"],
   ["/fonts/700.css", `${fontPackage}/700.css`, "text/css"],
 ])("serves %s", async (path, file, type) => {
@@ -220,6 +337,60 @@ test.each([
 
   expect(response.headers.get("content-type")).toStartWith(type);
   expect(await response.text()).toBe(await Bun.file(join(root, file)).text());
+});
+
+test("a job restored from a file has an SRT view and a download but no log", async () => {
+  await Bun.write(join(box.env.OUT_DIR, "20261201-000000-0001_打合せ.srt"), "1\nrestored text\n");
+  const server = await start();
+
+  const list = await server.list();
+
+  expect(list).toContain("打合せ");
+  expect(list).toContain(">開く</button>");
+  expect(list).toContain(">保存</a>");
+  expect(list).not.toContain("ログ");
+  const opened = await (await server.post(posts(list, "toggle/srt")[0]!)).text();
+  expect(opened).toContain("restored text");
+});
+
+test("only the latest 10 finished jobs are listed until もっと見る is pressed", async () => {
+  for (let n = 1; n <= 12; n++) {
+    await Bun.write(join(box.env.OUT_DIR, `20261201-0000${String(n).padStart(2, "0")}-0001_録音${n}.srt`), "1\n");
+  }
+  const server = await start();
+
+  const first = await server.list();
+  expect(count(first, 'data-state="done"')).toBe(10);
+  expect(first.indexOf("録音12")).toBeLessThan(first.indexOf("録音3"));
+  expect(first).not.toContain("録音2<");
+  expect(first).toContain(">もっと見る</button>");
+
+  const all = await (await server.post("/jobs/more")).text();
+  expect(count(all, 'data-state="done"')).toBe(12);
+  expect(all).toContain(">閉じる</button>");
+  expect(all).not.toContain("もっと見る");
+
+  expect(count(await (await server.post("/jobs/more")).text(), 'data-state="done"')).toBe(10);
+});
+
+test("a list of ten or fewer finished jobs has no もっと見る", async () => {
+  await Bun.write(join(box.env.OUT_DIR, "20261201-000001-0001_一つ.srt"), "1\n");
+
+  expect(await (await start()).list()).not.toContain("もっと見る");
+});
+
+test("the panel and list toggles are POST routes that follow the same Origin rule, and unknown targets do nothing", async () => {
+  await Bun.write(join(box.env.OUT_DIR, "20261201-000001-0001_一つ.srt"), "1\n");
+  const server = await start();
+  const toggle = posts(await server.list(), "toggle/srt")[0]!;
+
+  for (const path of [toggle, "/jobs/more"]) {
+    expect((await fetch(server.url + path, { method: "POST" })).status).toBe(403);
+    expect((await fetch(server.url + path, { headers: { origin: server.url } })).status).toBe(404);
+  }
+  expect((await server.post("/jobs/no-such-job/toggle/srt")).status).toBe(200);
+  expect((await server.post("/jobs/no-such-job/toggle/other")).status).toBe(404);
+  expect(await server.list()).not.toContain('class="srt"');
 });
 
 test("the page states the limits the server enforces", async () => {

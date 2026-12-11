@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { esc, html } from "./html.ts";
-import { createQueue, type Engine, type Job, type JobState, type Stage } from "./jobs.ts";
+import { esc, html, type Html } from "./html.ts";
+import { createQueue, stageOrder, type Job } from "./jobs.ts";
+import { formatClock, logRows, stageLine } from "./labels.ts";
 
 const root = resolve(import.meta.dir, "..");
 // 90 minutes of 48 kHz stereo WAV is just over 10^9 bytes, so the limit is 1 GiB
@@ -26,6 +27,7 @@ const workDir = resolve(process.env.WORK_DIR || join(homedir(), ".cache", "mojio
 
 const staticFiles = new Map([
   ["GET /style.css", "public/style.css"],
+  ["GET /app.js", "public/app.js"],
   ["GET /htmx.js", "node_modules/htmx.org/dist/htmx.min.js"],
 ]);
 
@@ -44,60 +46,118 @@ const queue = createQueue({
   env: process.env,
 });
 
-const labels: Record<JobState, string> = {
-  queued: "待機中",
-  running: "実行中",
-  done: "完了",
-  failed: "失敗",
-};
+type Panel = "stages" | "srt" | "log";
+const finishedShown = 10;
 
-const stages: [Stage, string][] = [["convert", "変換"], ["vad", "VAD"], ["asr", "認識"], ["srt", "字幕"]];
-const engines: Record<Engine, string> = { gpu: "GPU", "cpu-fallback": "CPU（フォールバック）" };
+// Which panels are open per job, and whether the whole finished list is shown. The page only renders
+// what the server says, so a poll cannot close what the user opened. Lost on restart.
+const openPanels = new Map<string, Set<Panel>>();
+let showAll = false;
 
-function elapsed(from: number, to: number) {
-  const seconds = Math.floor((to - from) / 1000);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+const isOpen = (job: Job, panel: Panel) => openPanels.get(job.id)?.has(panel) ?? false;
+
+function toggle(id: string, panel: Panel) {
+  if (!queue.get(id)) return; // no state for ids that do not exist
+  const open = openPanels.get(id) ?? new Set<Panel>();
+  if (!open.delete(panel)) open.add(panel);
+  openPanels.set(id, open);
 }
 
-function progress(percent: number | null) {
-  // without a value the bar is shown as indeterminate
-  if (percent === null) return html`<progress aria-label="進捗"></progress>`;
-  return html`<progress aria-label="進捗" max="100" value="${percent}"></progress> <span>${percent}%</span>`;
+const jobPath = (job: Job) => `/jobs/${encodeURIComponent(job.id)}`;
+const post = (path: string) => html`hx-post="${path}" hx-target="#jobs" hx-swap="outerMorph"`;
+
+function toggleButton(job: Job, panel: Panel, closedLabel: string, openLabel: string) {
+  const open = isOpen(job, panel);
+  return html`<button type="button" class="link" aria-expanded="${String(open)}" ${post(`${jobPath(job)}/toggle/${panel}`)}>${
+    open ? openLabel : closedLabel
+  }</button>`;
 }
 
-function jobItem(job: Job) {
-  const path = `/jobs/${encodeURIComponent(job.id)}`;
-  const cancellable = job.state === "queued" || job.state === "running";
-  return html`<li id="job-${job.id}" class="${job.state}">
-<p><strong>${job.name}</strong> <span class="state">${labels[job.state]}</span>
-${job.startedAt === null ? "" : html`<span>経過 ${elapsed(job.startedAt, job.endedAt ?? Date.now())}</span>`}
-${job.engine === null ? "" : html`<span class="note">${engines[job.engine]}</span>`}
-${job.silent ? html`<span class="note">音声なし</span>` : ""}</p>
-${job.state === "running"
-    ? html`<p class="stages">${stages.map(([stage, label]) =>
-        html`<span${stage === job.stage ? html` class="current" aria-current="step"` : ""}>${label}</span>`)}</p>
-<p>${progress(job.progress)}</p>`
+const cancelButton = (job: Job) =>
+  html`<button type="button" class="btn" ${post(`${jobPath(job)}/cancel`)}${
+    job.state === "running" ? html` hx-confirm="実行中の文字起こしをキャンセルしますか？"` : ""
+  }>キャンセル</button>`;
+
+function runningCard(job: Job) {
+  const current = job.stage ?? "convert";
+  const finished = stageOrder.slice(0, stageOrder.indexOf(current));
+  const open = isOpen(job, "stages");
+  const percent = Math.floor(job.overall);
+  const elapsed = Date.now() - (job.startedAt ?? Date.now());
+  return html`<div class="card card-running" id="job-${job.id}" data-state="running">
+<div class="card-name">${job.name}</div>
+<div class="stages">
+<button type="button" class="stage-toggle" aria-expanded="${String(open)}" ${post(`${jobPath(job)}/toggle/stages`)}><span class="spinner" aria-hidden="true"></span>${stageLine(current, "running", job.engine)}</button>
+${open
+    ? html`<div class="stage-list">${[
+        ...finished.map((stage) => html`<div>${stageLine(stage, "done", job.engine)}</div>`),
+        html`<div>${stageLine(current, "running", job.engine)}</div>`,
+      ]}</div>`
     : ""}
-${job.error.length === 0 ? "" : html`<pre>${job.error.join("\n")}</pre>`}
-${job.srtPath === null ? "" : html`<p><a href="${path}/srt" target="_blank">表示</a>
-<a href="${path}/srt" download="${basename(job.srtPath)}">ダウンロード</a></p>`}
-${cancellable
-    ? html`<button type="button" hx-post="${path}/cancel" hx-target="#jobs" hx-swap="outerMorph"${
-        job.state === "running" ? html` hx-confirm="実行中の文字起こしをキャンセルしますか？"` : ""
-      }>キャンセル</button>`
+</div>
+<div class="progress">
+<div class="bar" role="progressbar" aria-label="全体の進捗" aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"><div class="bar-fill" style="width: ${percent}%"></div></div>
+<div class="progress-label">${percent}%（${formatClock(elapsed)}）</div>
+${cancelButton(job)}
+</div>
+</div>`;
+}
+
+const queuedCard = (job: Job) =>
+  html`<div class="card card-queued" id="job-${job.id}" data-state="queued">
+<div class="card-name">${job.name}</div>
+${cancelButton(job)}
+</div>`;
+
+async function finishedCard(job: Job) {
+  const srtPath = job.srtPath;
+  const hasLog = job.startedAt !== null; // a job restored from a file has no log
+  const showSrt = srtPath !== null && isOpen(job, "srt");
+  const text = showSrt ? await Bun.file(srtPath).text().catch(() => "") : "";
+  return html`<div class="card" id="job-${job.id}" data-state="${job.state}">
+<div class="card-head">
+<div class="card-title">
+<div class="card-name">${job.name}</div>
+${job.state === "failed" ? html`<span class="badge badge-fail">失敗</span>` : html`<span class="badge badge-ok">成功</span>`}
+${job.silent ? html`<span class="badge badge-muted">音声なし</span>` : ""}
+</div>
+<div class="card-actions">
+${srtPath === null ? "" : toggleButton(job, "srt", "開く", "閉じる")}
+${hasLog ? toggleButton(job, "log", "ログを見る", "ログを閉じる") : ""}
+${srtPath === null ? "" : html`<a class="link" href="${jobPath(job)}/srt" download="${basename(srtPath)}">保存</a>`}
+</div>
+</div>
+${showSrt ? html`<pre class="srt">${text}</pre>` : ""}
+${hasLog && isOpen(job, "log")
+    ? html`<dl class="log">${logRows(job).map(([label, value]) => html`<dt>${label}</dt><dd>${value}</dd>`)}</dl>`
     : ""}
-</li>`;
+</div>`;
 }
 
 // leaving these attributes out of a response is what stops the polling
 const polling = html` hx-get="/jobs" hx-trigger="every 2s" hx-swap="outerMorph"`;
 
-function jobList(notice = "") {
-  const jobs = queue.list();
+// The ids matter: morph pairs elements without one by position, and would move every card of the
+// finished section into the new first section whenever a running or queued section appears.
+const section = (id: string, title: string, cards: Html[], footer: Html | "" = "") =>
+  cards.length === 0 ? "" : html`<section class="section" id="jobs-${id}">
+<h2>${title}</h2>
+${cards}${footer}
+</section>`;
+
+async function jobList(notice = "") {
+  const jobs = queue.list(); // newest first
   const active = jobs.some((job) => job.state === "queued" || job.state === "running");
+  const finished = jobs.filter((job) => job.state === "done" || job.state === "failed");
+  const more = finished.length > finishedShown
+    ? html`<button type="button" class="link more" aria-expanded="${String(showAll)}" ${post("/jobs/more")}>${showAll ? "閉じる" : "もっと見る"}</button>`
+    : "";
   return html`<div id="jobs"${active ? polling : ""}>
 ${notice ? html`<p role="alert">${notice}</p>` : ""}
-${jobs.length === 0 ? html`<p>ジョブはありません。</p>` : html`<ul>${jobs.map(jobItem)}</ul>`}
+${jobs.length === 0 ? html`<p>ジョブはありません。</p>` : ""}
+${section("running", "実行中", jobs.filter((job) => job.state === "running").map(runningCard))}
+${section("queued", "待機中", jobs.filter((job) => job.state === "queued").reverse().map(queuedCard))}
+${section("finished", "完了", await Promise.all((showAll ? finished : finished.slice(0, finishedShown)).map(finishedCard)), more)}
 </div>`;
 }
 
@@ -130,14 +190,14 @@ async function upload(request: Request) {
   try {
     form = await request.formData();
   } catch {
-    return fragment(jobList("アップロードを読み取れませんでした。"), 400);
+    return fragment(await jobList("アップロードを読み取れませんでした。"), 400);
   }
   // a file input with nothing selected still sends one empty, nameless part
   const files = form.getAll("file").filter((value) => typeof value !== "string")
     .filter((file) => file.size > 0 || file.name);
-  if (files.length === 0) return fragment(jobList("ファイルが選択されていません。"), 400);
+  if (files.length === 0) return fragment(await jobList("ファイルが選択されていません。"), 400);
   for (const file of files) await queue.add(file, file.name ?? "");
-  return fragment(jobList());
+  return fragment(await jobList());
 }
 
 async function srt(id: string) {
@@ -176,17 +236,25 @@ const server = Bun.serve({
     if (route === "GET /") return new Response(indexPage, { headers: { "content-type": "text/html; charset=utf-8" } });
     const font = request.method === "GET" ? fontRoute.exec(pathname) : null;
     if (font && (await Bun.file(join(fontDir, font[1]!)).exists())) return new Response(Bun.file(join(fontDir, font[1]!)));
-    if (route === "GET /jobs") return fragment(jobList());
+    if (route === "GET /jobs") return fragment(await jobList());
+    if (route === "POST /jobs/more") {
+      showAll = !showAll;
+      return fragment(await jobList());
+    }
     if (route === "POST /jobs") {
       server.timeout(request, uploadIdleSeconds);
       return upload(request);
     }
 
-    const [, segment, action] = /^\/jobs\/([^/]+)\/(cancel|srt)$/.exec(pathname) ?? [];
+    const [, segment, action] = /^\/jobs\/([^/]+)\/(cancel|srt|toggle\/(?:stages|srt|log))$/.exec(pathname) ?? [];
     const id = segment === undefined ? null : decode(segment);
     if (id !== null && request.method === "POST" && action === "cancel") {
       await queue.cancel(id);
-      return fragment(jobList());
+      return fragment(await jobList());
+    }
+    if (id !== null && request.method === "POST" && action?.startsWith("toggle/")) {
+      toggle(id, action.slice("toggle/".length) as Panel);
+      return fragment(await jobList());
     }
     if (id !== null && request.method === "GET" && action === "srt") return srt(id);
     return notFound();

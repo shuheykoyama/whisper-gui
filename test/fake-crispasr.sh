@@ -6,6 +6,7 @@
 #   FAKE_SLEEP    seconds the transcription takes
 #   FAKE_EXIT     exit status of the transcription
 #   FAKE_SRT      the transcript ("none" writes no JSON, "empty" has no segments)
+#   FAKE_ERROR    the last stderr line of a transcription (default "fake crispasr last words")
 #   FAKE_LOCK     directory used to detect two transcriptions at once
 #   FAKE_IGNORE_TERM  set to ignore SIGTERM
 #   FAKE_GPU      crispasr-vk only: "fail" crashes, "silent-cpu" warns and goes on without the GPU
@@ -64,7 +65,7 @@ fi
 
 echo "crispasr: progress =  42% (1/2 slices)" >&2
 if [ -n "${FAKE_SLEEP:-}" ]; then sleep "$FAKE_SLEEP"; fi
-echo "fake crispasr last words" >&2
+echo "${FAKE_ERROR:-fake crispasr last words}" >&2
 
 if [ -n "${FAKE_LOCK:-}" ]; then rmdir "$FAKE_LOCK"; fi
 if [ "${FAKE_EXIT:-0}" != 0 ]; then exit "$FAKE_EXIT"; fi
