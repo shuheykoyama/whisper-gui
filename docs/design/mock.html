@@ -1,0 +1,771 @@
+<!doctype html>
+<!--
+  REFERENCE MOCK — the approved visual design for mojiokoshi (dark theme only).
+  This is NOT the implementation. Open it in a browser to see the target look,
+  then rebuild it with the app's own html()/esc() rendering and htmx attributes.
+  Rules:
+  - Copy the visual values (colors, sizes, spacing, copy) from here.
+  - Do NOT copy the inline style="" soup; move styles into public/style.css.
+  - The Google Fonts <link> below is for this mock only. The app must serve the font
+    locally (see docs/brief.md, "Font").
+  - The mock shows many states at once (running with expanded stages, queued, done with
+    SRT view open, done with log open, silent, failed). The real page shows each job in one state.
+-->
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>mojiokoshi (reference mock)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=LINE+Seed+JP:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      body {
+        margin: 0;
+        color-scheme: dark;
+      }
+      button {
+        font: inherit;
+        cursor: pointer;
+      }
+      button:hover {
+        filter: brightness(1.15);
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .spin {
+        animation: spin 0.9s linear infinite;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .spin {
+          animation: none;
+        }
+      }
+      summary {
+        cursor: pointer;
+        list-style: none;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      pre {
+        font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      style="
+        min-height: 1560px;
+        box-sizing: border-box;
+        background: #282828;
+        color: #dadada;
+        font-family:
+          &quot;LINE Seed JP&quot;,
+          -apple-system,
+          &quot;Hiragino Sans&quot;,
+          &quot;Hiragino Kaku Gothic ProN&quot;,
+          system-ui,
+          sans-serif;
+        font-size: 15px;
+        line-height: 1.5;
+        padding: 48px 24px;
+      "
+    >
+      <div
+        style="
+          max-width: 720px;
+          margin: 0 auto;
+          display: flex;
+          flex-direction: column;
+          gap: 28px;
+        "
+      >
+        <h1 style="margin: 0; font-size: 24px; font-weight: 700">mojiokoshi</h1>
+
+        <div style="display: flex; flex-direction: column; gap: 12px">
+          <div
+            style="
+              border: 2px dashed #666666;
+              border-radius: 12px;
+              background: #1c1c1c;
+              padding: 32px 16px;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              gap: 10px;
+              text-align: center;
+            "
+          >
+            <div style="font-size: 17px; font-weight: 700">
+              音声ファイルをここに落とす
+            </div>
+            <div style="font-size: 13px; color: #b3b3b3">
+              m4a / mp3 / ogg / flac / wav　・　最大90分 / 1GiB
+            </div>
+            <button
+              type="button"
+              style="
+                border: 1px solid #555555;
+                background: #282828;
+                color: #dadada;
+                border-radius: 8px;
+                padding: 10px 20px;
+                min-height: 44px;
+                margin-top: 4px;
+              "
+            >
+              ファイルを選ぶ
+            </button>
+          </div>
+          <div
+            style="
+              background: #1c1c1c;
+              border: 1px solid #333333;
+              border-radius: 10px;
+              padding: 8px 16px;
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              gap: 12px;
+              flex-wrap: wrap;
+            "
+          >
+            <div
+              style="
+                display: flex;
+                gap: 8px;
+                align-items: baseline;
+                flex-wrap: wrap;
+              "
+            >
+              <span style="font-size: 13px; color: #b3b3b3">選択中</span
+              ><span style="font-weight: 700">新しい録音.m4a</span>
+            </div>
+            <div style="display: flex; gap: 12px; align-items: center">
+              <button
+                type="button"
+                style="
+                  border: 1px solid #555555;
+                  background: #282828;
+                  color: #dadada;
+                  border-radius: 8px;
+                  padding: 6px 14px;
+                  min-height: 44px;
+                "
+              >
+                取り消し
+              </button>
+              <button
+                type="button"
+                style="
+                  border: 1px solid #8a5cf5;
+                  background: #8a5cf5;
+                  color: #ffffff;
+                  font-weight: 700;
+                  border-radius: 8px;
+                  padding: 6px 20px;
+                  min-height: 44px;
+                "
+              >
+                開始
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <h2
+            style="
+              margin: 0;
+              font-size: 13px;
+              letter-spacing: 0.04em;
+              color: #b3b3b3;
+            "
+          >
+            実行中
+          </h2>
+          <div
+            style="
+              background: #1c1c1c;
+              border: 1px solid #333333;
+              border-radius: 10px;
+              padding: 16px;
+              display: flex;
+              flex-direction: column;
+              gap: 12px;
+            "
+          >
+            <div style="font-weight: 700">会議メモ.m4a</div>
+            <details
+              open
+              style="
+                display: flex;
+                flex-direction: column;
+                align-items: flex-start;
+              "
+            >
+              <summary
+                style="
+                  color: #8a5cf5;
+                  font-weight: 700;
+                  display: inline-flex;
+                  align-items: center;
+                  gap: 8px;
+                "
+              >
+                <span
+                  class="spin"
+                  aria-hidden="true"
+                  style="
+                    width: 14px;
+                    height: 14px;
+                    border: 2px solid #555555;
+                    border-top-color: #8a5cf5;
+                    border-radius: 50%;
+                    display: inline-block;
+                    flex: none;
+                  "
+                ></span
+                >Cohere Transcribe 2（GPU）で音声認識しています…
+              </summary>
+              <div
+                style="
+                  margin: 8px 0 0 22px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 2px;
+                  font-size: 13px;
+                  color: #b3b3b3;
+                "
+              >
+                <div>音声の 16 kHz モノラル WAV への変換完了！</div>
+                <div>VAD（Silero）による発話区間の検出完了！</div>
+                <div>Cohere Transcribe 2（GPU）で音声認識しています…</div>
+              </div>
+            </details>
+            <div
+              style="
+                display: flex;
+                align-items: center;
+                gap: 12px;
+                margin-top: -12px;
+              "
+            >
+              <div
+                role="progressbar"
+                aria-label="全体の進捗"
+                aria-valuenow="66"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                style="
+                  flex: 1;
+                  height: 8px;
+                  background: #333333;
+                  border-radius: 4px;
+                  overflow: hidden;
+                "
+              >
+                <div style="width: 66%; height: 8px; background: #8a5cf5"></div>
+              </div>
+              <div style="font-size: 13px; color: #b3b3b3; white-space: nowrap">
+                66%（12:34）
+              </div>
+              <button
+                type="button"
+                style="
+                  border: 1px solid #555555;
+                  background: #282828;
+                  color: #dadada;
+                  border-radius: 8px;
+                  padding: 6px 14px;
+                  min-height: 44px;
+                "
+              >
+                キャンセル
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <h2
+            style="
+              margin: 0;
+              font-size: 13px;
+              letter-spacing: 0.04em;
+              color: #b3b3b3;
+            "
+          >
+            待機中
+          </h2>
+          <div
+            style="
+              background: #1c1c1c;
+              border: 1px solid #333333;
+              border-radius: 10px;
+              padding: 8px 16px;
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              gap: 12px;
+            "
+          >
+            <div style="font-weight: 700">講義.wav</div>
+            <button
+              type="button"
+              style="
+                border: 1px solid #555555;
+                background: #282828;
+                color: #dadada;
+                border-radius: 8px;
+                padding: 6px 14px;
+                min-height: 44px;
+              "
+            >
+              キャンセル
+            </button>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <h2
+            style="
+              margin: 0;
+              font-size: 13px;
+              letter-spacing: 0.04em;
+              color: #b3b3b3;
+            "
+          >
+            完了
+          </h2>
+          <div
+            style="
+              background: #1c1c1c;
+              border: 1px solid #333333;
+              border-radius: 10px;
+              padding: 8px 16px 12px;
+              display: flex;
+              flex-direction: column;
+              gap: 8px;
+            "
+          >
+            <div
+              style="
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 12px;
+                flex-wrap: wrap;
+              "
+            >
+              <div
+                style="
+                  display: flex;
+                  align-items: center;
+                  gap: 10px;
+                  flex-wrap: wrap;
+                "
+              >
+                <div style="font-weight: 700">打合せ</div>
+                <span
+                  style="
+                    color: #44cf6e;
+                    border: 1px solid #44cf6e;
+                    border-radius: 6px;
+                    padding: 0 10px;
+                    font-size: 13px;
+                    font-weight: 700;
+                  "
+                  >成功</span
+                >
+              </div>
+              <div style="display: flex; gap: 16px; align-items: center">
+                <button
+                  type="button"
+                  aria-expanded="true"
+                  style="
+                    background: none;
+                    border: 0;
+                    padding: 10px 0;
+                    min-height: 44px;
+                    color: #8a5cf5;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                    font-weight: 700;
+                  "
+                >
+                  閉じる</button
+                ><button
+                  type="button"
+                  aria-expanded="false"
+                  style="
+                    background: none;
+                    border: 0;
+                    padding: 10px 0;
+                    min-height: 44px;
+                    color: #8a5cf5;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                    font-weight: 700;
+                  "
+                >
+                  ログを見る</button
+                ><button
+                  type="button"
+                  aria-expanded="false"
+                  style="
+                    background: none;
+                    border: 0;
+                    padding: 10px 0;
+                    min-height: 44px;
+                    color: #8a5cf5;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                    font-weight: 700;
+                  "
+                >
+                  保存
+                </button>
+              </div>
+            </div>
+            <pre
+              style="
+                margin: 0;
+                background: #282828;
+                border-radius: 8px;
+                padding: 12px 14px;
+                font-size: 12px;
+                line-height: 1.6;
+                white-space: pre-wrap;
+                color: #dadada;
+              "
+            >
+1
+00:00:01,200 --> 00:00:04,800
+これはサンプルの字幕です。
+
+2
+00:00:05,100 --> 00:00:08,400
+二つ目の字幕がここに並びます。</pre>
+          </div>
+          <div
+            style="
+              background: #1c1c1c;
+              border: 1px solid #333333;
+              border-radius: 10px;
+              padding: 8px 16px 12px;
+              display: flex;
+              flex-direction: column;
+              gap: 8px;
+            "
+          >
+            <div
+              style="
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 12px;
+                flex-wrap: wrap;
+              "
+            >
+              <div
+                style="
+                  display: flex;
+                  align-items: center;
+                  gap: 10px;
+                  flex-wrap: wrap;
+                "
+              >
+                <div style="font-weight: 700">録音2</div>
+                <span
+                  style="
+                    color: #44cf6e;
+                    border: 1px solid #44cf6e;
+                    border-radius: 6px;
+                    padding: 0 10px;
+                    font-size: 13px;
+                    font-weight: 700;
+                  "
+                  >成功</span
+                >
+              </div>
+              <div style="display: flex; gap: 16px; align-items: center">
+                <button
+                  type="button"
+                  aria-expanded="false"
+                  style="
+                    background: none;
+                    border: 0;
+                    padding: 10px 0;
+                    min-height: 44px;
+                    color: #8a5cf5;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                    font-weight: 700;
+                  "
+                >
+                  開く</button
+                ><button
+                  type="button"
+                  aria-expanded="true"
+                  style="
+                    background: none;
+                    border: 0;
+                    padding: 10px 0;
+                    min-height: 44px;
+                    color: #8a5cf5;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                    font-weight: 700;
+                  "
+                >
+                  ログを閉じる</button
+                ><button
+                  type="button"
+                  aria-expanded="false"
+                  style="
+                    background: none;
+                    border: 0;
+                    padding: 10px 0;
+                    min-height: 44px;
+                    color: #8a5cf5;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                    font-weight: 700;
+                  "
+                >
+                  保存
+                </button>
+              </div>
+            </div>
+            <div
+              style="
+                background: #282828;
+                border-radius: 8px;
+                padding: 12px 14px;
+                display: grid;
+                grid-template-columns: 7em 1fr;
+                gap: 6px 12px;
+                font-size: 13px;
+              "
+            >
+              <div style="color: #b3b3b3">結果</div>
+              <div>成功</div>
+              <div style="color: #b3b3b3">実行系</div>
+              <div>CPU（フォールバック）</div>
+              <div style="color: #b3b3b3"></div>
+              <div>GPU を使えなかったため、CPU で処理しました</div>
+              <div style="color: #b3b3b3">処理時間</div>
+              <div>合計 12:05</div>
+              <div style="color: #b3b3b3"></div>
+              <div>変換 0:15 / VAD 0:04 / 音声認識 11:40 / 字幕作成 0:06</div>
+            </div>
+          </div>
+          <div
+            style="
+              background: #1c1c1c;
+              border: 1px solid #333333;
+              border-radius: 10px;
+              padding: 8px 16px 12px;
+              display: flex;
+              flex-direction: column;
+              gap: 8px;
+            "
+          >
+            <div
+              style="
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 12px;
+                flex-wrap: wrap;
+              "
+            >
+              <div
+                style="
+                  display: flex;
+                  align-items: center;
+                  gap: 10px;
+                  flex-wrap: wrap;
+                "
+              >
+                <div style="font-weight: 700">静かな部屋</div>
+                <span
+                  style="
+                    color: #44cf6e;
+                    border: 1px solid #44cf6e;
+                    border-radius: 6px;
+                    padding: 0 10px;
+                    font-size: 13px;
+                    font-weight: 700;
+                  "
+                  >成功</span
+                ><span
+                  style="
+                    color: #b3b3b3;
+                    border: 1px solid #555555;
+                    border-radius: 6px;
+                    padding: 0 10px;
+                    font-size: 13px;
+                  "
+                  >音声なし</span
+                >
+              </div>
+              <div style="display: flex; gap: 16px; align-items: center">
+                <button
+                  type="button"
+                  aria-expanded="false"
+                  style="
+                    background: none;
+                    border: 0;
+                    padding: 10px 0;
+                    min-height: 44px;
+                    color: #8a5cf5;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                    font-weight: 700;
+                  "
+                >
+                  開く</button
+                ><button
+                  type="button"
+                  aria-expanded="false"
+                  style="
+                    background: none;
+                    border: 0;
+                    padding: 10px 0;
+                    min-height: 44px;
+                    color: #8a5cf5;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                    font-weight: 700;
+                  "
+                >
+                  ログを見る</button
+                ><button
+                  type="button"
+                  aria-expanded="false"
+                  style="
+                    background: none;
+                    border: 0;
+                    padding: 10px 0;
+                    min-height: 44px;
+                    color: #8a5cf5;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                    font-weight: 700;
+                  "
+                >
+                  保存
+                </button>
+              </div>
+            </div>
+          </div>
+          <div
+            style="
+              background: #1c1c1c;
+              border: 1px solid #333333;
+              border-radius: 10px;
+              padding: 8px 16px 12px;
+              display: flex;
+              flex-direction: column;
+              gap: 8px;
+            "
+          >
+            <div
+              style="
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 12px;
+                flex-wrap: wrap;
+              "
+            >
+              <div
+                style="
+                  display: flex;
+                  align-items: center;
+                  gap: 10px;
+                  flex-wrap: wrap;
+                "
+              >
+                <div style="font-weight: 700">長い録音.mp3</div>
+                <span
+                  style="
+                    color: #fb464c;
+                    border: 1px solid #fb464c;
+                    border-radius: 6px;
+                    padding: 0 10px;
+                    font-size: 13px;
+                    font-weight: 700;
+                  "
+                  >失敗</span
+                >
+              </div>
+              <div style="display: flex; gap: 16px; align-items: center">
+                <button
+                  type="button"
+                  aria-expanded="true"
+                  style="
+                    background: none;
+                    border: 0;
+                    padding: 10px 0;
+                    min-height: 44px;
+                    color: #8a5cf5;
+                    text-decoration: underline;
+                    text-underline-offset: 3px;
+                    font-weight: 700;
+                  "
+                >
+                  ログを閉じる
+                </button>
+              </div>
+            </div>
+            <div
+              style="
+                background: #282828;
+                border-radius: 8px;
+                padding: 12px 14px;
+                display: grid;
+                grid-template-columns: 7em 1fr;
+                gap: 6px 12px;
+                font-size: 13px;
+              "
+            >
+              <div style="color: #b3b3b3">結果</div>
+              <div>失敗</div>
+              <div style="color: #b3b3b3">失敗した段階</div>
+              <div>変換</div>
+              <div style="color: #b3b3b3">処理時間</div>
+              <div>0:08</div>
+              <div style="color: #b3b3b3">エラー</div>
+              <div>audio exceeds the limit of 5400 seconds</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            style="
+              align-self: center;
+              background: none;
+              border: 0;
+              padding: 10px 0;
+              min-height: 44px;
+              color: #8a5cf5;
+              text-decoration: underline;
+              text-underline-offset: 3px;
+              font-weight: 700;
+            "
+          >
+            もっと見る
+          </button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

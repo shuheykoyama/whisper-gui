@@ -7,7 +7,7 @@ export const transcribeScript = join(root, "scripts", "transcribe.sh");
 
 /** A throwaway directory holding stand-ins for the models, so tests never touch the real ones. */
 export async function sandbox() {
-  const dir = mkdtempSync(join(tmpdir(), "whisper-gui-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "mojiokoshi-test-"));
   const env = {
     CRISPASR_BIN: join(dir, "crispasr"),
     CRISPASR_VK_BIN: join(dir, "crispasr-vk"),

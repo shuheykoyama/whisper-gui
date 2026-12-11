@@ -21,8 +21,8 @@ function integer(name: string, fallback: number, min: number) {
 const port = integer("PORT", 8787, 0);
 const threads = integer("CRISPASR_THREADS", 8, 1);
 const maxSeconds = integer("MAX_SECONDS", 5400, 1);
-const outDir = resolve(process.env.OUT_DIR || join(homedir(), "Downloads", "whisper"));
-const workDir = resolve(process.env.WORK_DIR || join(homedir(), ".cache", "whisper-gui"));
+const outDir = resolve(process.env.OUT_DIR || join(root, "output"));
+const workDir = resolve(process.env.WORK_DIR || join(homedir(), ".cache", "mojiokoshi"));
 
 const staticFiles = new Map([
   ["GET /", "public/index.html"],
@@ -200,7 +200,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   });
 }
 
-console.log(`whisper-gui: http://127.0.0.1:${server.port}/`);
+console.log(`mojiokoshi: http://127.0.0.1:${server.port}/`);
 console.log(`  OUT_DIR=${outDir}\n  WORK_DIR=${workDir}`);
 console.log(`  CRISPASR_THREADS=${threads}\n  MAX_SECONDS=${maxSeconds}`);
 for (const name of ["CRISPASR_BIN", "CRISPASR_VK_BIN", "CRISPASR_MODEL", "VAD_MODEL"]) {

@@ -138,7 +138,7 @@ test("cancelling a queued job removes it and its upload", async () => {
   expect(workEntries()).toEqual([first]);
 });
 
-test("cancelling the running job stops whisper and starts the next one", async () => {
+test("cancelling the running job stops the engine and starts the next one", async () => {
   const queue = start({ FAKE_SLEEP: "30" });
   const first = await add(queue);
   const second = await add(queue);
@@ -179,7 +179,7 @@ test("shutdown stops the running job and drops the queue", async () => {
   expect(isAlive(runs[0]!.pid)).toBe(false);
 });
 
-test("SIGKILL of the owning process still stops whisper", async () => {
+test("SIGKILL of the owning process still stops the engine", async () => {
   const host = Bun.spawn(["bun", join(import.meta.dir, "queue-host.ts"), audio], {
     env: { ...process.env, ...box.env, FAKE_SLEEP: "30" },
   });

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "whisper-gui",
+      "name": "mojiokoshi",
       "dependencies": {
         "htmx.org": "4.0.2",
       },

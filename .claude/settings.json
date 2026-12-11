@@ -1,5 +1,10 @@
 {
   "permissions": {
-    "deny": ["Bash(git *)"]
+    "deny": [
+      "Bash(git *)",
+      "Read(./output/**)",
+      "Edit(~/whisper.cpp)",
+      "Edit(~/Downloads/whisper)"
+    ]
   }
 }
