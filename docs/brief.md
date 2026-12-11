@@ -6,21 +6,41 @@
 > against this one and keep any verified fact (engine paths, markers, exit codes) that is missing here
 > by moving it into `CLAUDE.md` or the code comments.
 
-## 0. Working agreement
+## 0. Status
 
-- The user does not want to be consulted on routine decisions. Decide, implement, verify.
-  Stop and ask only for the conditions in section 12.
-- Keep it small. KISS and YAGNI beat completeness. When two designs work, pick the one with fewer files,
-  fewer lines, and fewer moving parts. No new dependency, language or runtime without asking (section 12),
-  except the ones pre-approved here.
-- Do not rewrite working code to match taste. Change what this brief requires.
-- The visual design is fixed and approved. Do not invoke design-generation skills such as `frontend-design`
-  (they push toward a new, "distinctive" look and away from system fonts and purple accents, which is the
-  opposite of this task). Fidelity to `docs/design/mock.html` is the goal.
-- One logical change per jj change (section 10). Use jj only; never run git commands.
-- Language: UI copy is Japanese. Everything agent-facing (this file, `CLAUDE.md`, `README.md`), code
-  comments, test names, commit messages and your reports to the user are English. Exception: `bench/README.md`
-  stays Japanese. The user reads Japanese; reports may be in Japanese if shorter and clearer, conclusion first.
+Finished on 2026-12-12. Steps 0 to 6 of section 10 are each one jj change, and the fixes found on the way are
+separate changes after them. `bun run check` (113 tests, fake engine) and `bun run test:e2e` (5 tests, real
+engine, the 2-minute clip) pass.
+
+Shipped:
+
+- The app is called mojiokoshi (package, title, log prefix, tests, work dir `~/.cache/mojiokoshi`).
+- The dark design of `docs/design/mock.html`: tokens in `public/style.css`, LINE Seed JP served locally from
+  `@fontsource/line-seed-jp` (OFL-1.1, weights 400 and 700, sliced by unicode-range), the drop zone with its
+  selection row (`public/app.js`, 21 lines).
+- The job list: sections, overall progress with the elapsed time, the stage sentences, a log per job, an SRT view in
+  the page, the 10-item limit with もっと見る. Which panels are open is kept on the server, so a poll renders them
+  again.
+- `transcribe.sh` names the engine while recognition runs and says why the CPU did the work.
+- `./output/` is the default output directory (git-ignored, reading it is denied for the agent); editing
+  `~/whisper.cpp` and `~/Downloads/whisper` is denied too (checked: only the bare-directory form blocks files below it).
+- `README.md`, `CLAUDE.md` and this brief, in English.
+
+Checked how:
+
+- Browser (Claude in Chrome): the computed styles of 39 element pairs of the app against the mock, in the states
+  idle, files selected, running (collapsed and expanded), queued, success with SRT view, success with log (GPU and
+  CPU fallback), no speech, failed with log, and the 10-item list. The remaining differences come from content. A job
+  finishing in the background did not close an open SRT view or clear the text selected in it.
+- Two things only the browser showed, both fixed: sections without ids made morph move every finished card (and clear
+  the selection), and `span` and `a` buttons were content-box, 66 and 64 px high instead of 45 and 44.
+- An independent review of the whole diff by a fresh agent; its real findings are fixed.
+
+Not verified: loading the model with a cold page cache, recordings of an hour or more, a Vulkan device lost during
+a run, the page in a browser other than Chrome. `/verify` exists, but only the user can run it.
+
+Left to the user: rename the repository directory and the GitHub repository (commands in section 3), and decide what
+to do with `~/.cache/whisper-gui` and `~/Downloads/whisper/`, which hold real data from earlier runs and were not touched.
 
 ## 1. What this round does
 
@@ -245,7 +265,7 @@ After each step, tick it here (`[x]`) so a fresh session can resume from this fi
       the error text must render as text).
 - [x] 5. `test(e2e)`: extend the real-engine E2E (2-minute sample only, one engine at a time) to cover the new
       fields (overall progress reaches 100, log has engine and times).
-- [ ] 6. `docs`: `README.md`, final `CLAUDE.md`/brief status, rename report.
+- [x] 6. `docs`: `README.md`, final `CLAUDE.md`/brief status, rename report.
 
 ## 11. Prohibitions (carried over)
 
@@ -285,8 +305,8 @@ After each step, tick it here (`[x]`) so a fresh session can resume from this fi
 5. Docs are English and current; nothing mentions removed behavior.
 6. Independent review: use a fresh subagent (or `/code-review`) to review the whole diff against this brief:
    every requirement implemented, every route escaped, tests for each new route, nothing beyond the brief.
-   Fix real gaps; ignore style. Then run `/verify` once. Include both results in the report. (In step 0 no skill or command named
-   `verify` was found under `~/.claude`; if it is still missing at the end, say so in the report.)
+   Fix real gaps; ignore style. Then run `/verify` once. Include both results in the report. (`/verify` exists but is reserved for the
+   user; the Skill tool refuses it. Ask the user to run it.)
 7. Report: jj log; what was verified and how; what was not verified (cold-cache model load, hour-long runs,
    Vulkan device loss, real-engine server SIGKILL if untested); the commands for the user to rename the repo
    directory; leftovers to clean (`~/.cache/whisper-gui`, `~/Downloads/whisper/`).
