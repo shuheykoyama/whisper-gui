@@ -9,7 +9,7 @@
 ## 0. Status
 
 Finished on 2026-12-12. Steps 0 to 6 of section 10 are each one jj change, and the fixes found on the way are
-separate changes after them. `bun run check` (113 tests, fake engine) and `bun run test:e2e` (5 tests, real
+separate changes after them. `bun run check` (119 tests, fake engine) and `bun run test:e2e` (5 tests, real
 engine, the 2-minute clip) pass.
 
 Shipped:
@@ -87,7 +87,7 @@ Do not change it except where this brief says so.
   a public GitHub repository, with `main` pushed at the `CLAUDE.md` commit. Commands for the user:
   `gh repo rename mojiokoshi -R shuheykoyama/whisper-gui`, then
   `jj git remote set-url origin git@github.com:shuheykoyama/mojiokoshi.git` (GitHub redirects the old URL), then
-  the local `mv`. Do not push in this round unless asked.
+  the local `mv`. Done by the user on 2026-12-12.
 - Old leftovers (`~/.cache/whisper-gui`, `~/Downloads/whisper/`) are the user's. Both exist (created 2026-12-01
   by a normal run) and hold real data. Never delete, move, or list them; mention them in the final report.
 
@@ -330,7 +330,8 @@ After each step, tick it here (`[x]`) so a fresh session can resume from this fi
   use. `--require-vad` makes a VAD model that fails to load exit with status 30; without it a missing or corrupt
   model reports 0 segments with status 0, which looks like silence.
 - Fallback decision, two stages. `crispasr-vk` exits non-zero: re-run the job once on `crispasr`. It exits 0 but
-  stderr lacks `crispasr_init_gpu_backend: using preferred GPU backend: Vulkan0`: it ran on the CPU by itself
+  stderr has no line starting `crispasr_init_gpu_backend: using preferred GPU backend: Vulkan` (device 0 prints
+  `Vulkan0`): it ran on the CPU by itself
   (seen with an invalid `--device` and with no Vulkan ICD, both exit 0 and about 2x slower); keep the result and
   report `cpu-fallback`. Never re-run after a cancel, after exit 3 (too long) or for bad input.
 - Markers on the script's stderr: `stage: convert|vad|asr|srt` and `engine: gpu|cpu-fallback`. Progress line:

@@ -31,8 +31,8 @@ Single user, 127.0.0.1 only. Current work item: `docs/brief.md`. Engine evaluati
 
 ## Gotchas
 
-- GPU success is detected from the `crispasr_init_gpu_backend: using preferred GPU backend: Vulkan0` line on stderr,
-  not from the exit code: `crispasr-vk` exits 0 and runs on the CPU when Vulkan is unavailable.
+- GPU success is detected from a stderr line starting `crispasr_init_gpu_backend: using preferred GPU backend: Vulkan`
+  (device 0 prints `Vulkan0`), not from the exit code: `crispasr-vk` exits 0 and runs on the CPU when Vulkan is unavailable.
 - The engine's stdout is the transcript. It is discarded and never logged.
 - `--require-vad` makes a broken VAD model fail; without it the run reports "no speech" and exits 0.
 - `scripts/transcribe.sh` runs under macOS `/bin/bash` 3.2 as a process-group leader; cancel and server stop signal
