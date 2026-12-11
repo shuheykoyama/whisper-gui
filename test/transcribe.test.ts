@@ -123,6 +123,12 @@ test("when the CPU run fails as well the job fails, and the status is not taken 
   expect(await asrRuns()).toHaveLength(2);
 });
 
+test("a last stderr line without a newline is passed on", () => {
+  const result = run(input("wav", silence(1)), { FAKE_PARTIAL: "1", FAKE_EXIT: "10" });
+
+  expect(result.stderr).toMatch(/^partial line$/m);
+});
+
 test("a run that writes no JSON fails", () => {
   expect(run(input("wav", silence(1)), { FAKE_SRT: "none" }).code).toBe(1);
 });

@@ -93,7 +93,8 @@ no_gpu_line='requested but no matching GPU device found'
 # Passes the engine's stderr on, and names the engine as soon as the log shows which one runs.
 report_engine() {
   local line
-  while IFS= read -r line; do
+  # the second test keeps a last line that has no newline
+  while IFS= read -r line || [ -n "$line" ]; do
     printf '%s\n' "$line" >&2
     case $line in
       *"$gpu_line"*) echo "engine: gpu" >&2 ;;
