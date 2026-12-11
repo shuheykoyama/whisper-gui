@@ -133,10 +133,11 @@ a.link {
   color: var(--color-base-70);
 }
 
-/* The real input lies over the button only, so only the button opens the dialog. */
+/* The real input lies over the button only, so only the button opens the dialog. Together with the 10 px
+   gap of the zone, the 10 px margin makes the space above the button twice the space between title and hint. */
 .btn-file {
   position: relative;
-  margin-top: 4px;
+  margin-top: 10px;
   padding: 10px 20px;
   cursor: pointer;
 }
