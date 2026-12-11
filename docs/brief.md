@@ -1,173 +1,330 @@
-# whisper-gui 指示書（brief）— 第2版：CrispASR への置き換えと普段使いの仕上げ
+# mojiokoshi — implementation brief (v3)
 
-> このファイルは `docs/brief.md` として保存して使う。Claude Code は最初にこのファイル全体と `bench/README.md` を読むこと。
-> 第1版（whisper-cli で動く最小版）は実装・テスト済み。この版は、その変更点と今回の作業を定める。
+> This file is the spec for the current round of work. Read it fully, then read `CLAUDE.md`,
+> `bench/README.md` (engine evaluation record, Japanese, leave as is), `docs/design/DESIGN.md` (design rules)
+> and open `docs/design/mock.html` in a browser. This brief replaces the previous `docs/brief.md`. Before overwriting, diff the old one
+> against this one and keep any verified fact (engine paths, markers, exit codes) that is missing here
+> by moving it into `CLAUDE.md` or the code comments.
 
-## 0. 現状と今回の目的
+## 0. Working agreement
 
-- **v1 は実装済み**: Bun + htmx 4 の UI、直列キュー、キャンセル、起動時の復元、テスト一式（`test/`）、`bun run check`。文字起こしは `scripts/transcribe.sh` が `whisper-cli`（Whisper large-v3-turbo、CPU）を呼ぶ。
-- **今回の目的**: エンジンを **CrispASR + Cohere Transcribe 2（2B Q8_0）** に置き換え、既定で GPU（Vulkan）を使い、失敗時は CPU 版に切り替える。そのうえで、実際の録音で普段使いできる状態にする。
-- 置き換えの根拠と手順の全体は `bench/README.md`（評価記録）。**この版の §2〜§3 の事実は、そこから転記したもの。** 食い違いがあれば `bench/README.md` を正とし、私に知らせる。
+- The user does not want to be consulted on routine decisions. Decide, implement, verify.
+  Stop and ask only for the conditions in section 12.
+- Keep it small. KISS and YAGNI beat completeness. When two designs work, pick the one with fewer files,
+  fewer lines, and fewer moving parts. No new dependency, language or runtime without asking (section 12),
+  except the ones pre-approved here.
+- Do not rewrite working code to match taste. Change what this brief requires.
+- The visual design is fixed and approved. Do not invoke design-generation skills such as `frontend-design`
+  (they push toward a new, "distinctive" look and away from system fonts and purple accents, which is the
+  opposite of this task). Fidelity to `docs/design/mock.html` is the goal.
+- One logical change per jj change (section 10). Use jj only; never run git commands.
+- Language: UI copy is Japanese. Everything agent-facing (this file, `CLAUDE.md`, `README.md`), code
+  comments, test names, commit messages and your reports to the user are English. Exception: `bench/README.md`
+  stays Japanese. The user reads Japanese; reports may be in Japanese if shorter and clearer, conclusion first.
 
-### 最初にやること
+## 1. What this round does
 
-1. `CLAUDE.md`、この brief、`bench/README.md` を読む。`jj st` と `jj log` で現状を確認する。
-2. **実装には入らない。** §10 の形式で「設計案と実装計画」を提示し、私の承認を待つ。
+1. Rename the app from `whisper-gui` to **mojiokoshi**.
+2. Replace the UI with the approved dark design (`docs/design/mock.html`) and Obsidian-style color tokens.
+3. Show overall progress and elapsed time, descriptive stage names, per-job logs, and an in-page SRT viewer.
+4. Move the output directory into the repo (`./output/`, git-ignored).
+5. Bring `CLAUDE.md`, this brief and `README.md` up to date, in English.
 
-## 1. ゴールと非ゴール
+The transcription pipeline itself (CrispASR, GPU first with CPU fallback) is already implemented and verified.
+Do not change it except where this brief says so.
 
-**ゴール**: ブラウザから音声ファイルをアップロードすると、ローカルの CrispASR（Cohere Transcribe 2）で文字起こしし、タイムスタンプ付き SRT を得られる。完全ローカル、単一ユーザー、1台の Mac で完結する。日常的に、`bun run start` で起動して使える。
+## 2. Settled decisions
 
-**非ゴール（YAGNI。必要になるまで作らない）**: 認証、DB、複数ユーザー、動画入力、90分超の音声の分割、`.txt` / `.vtt` 出力、言語切替 UI、スレッド数 UI、ドラッグ&ドロップ専用 JS、結果のダイアログ表示・コピーボタン、アップロード進捗、**ETA 表示**（GPU の処理時間が 5〜12.5 分とばらつくため、当てにならない）、launchd での常駐化、外部公開、人名・社名の置換表（別の変更として後で）。
+| Topic                                                                | Decision                                                                                                                      |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Name                                                                 | `mojiokoshi`                                                                                                                  |
+| Theme                                                                | Dark only. Remove `light-dark()` and any light palette. `color-scheme: dark`.                                                 |
+| Font                                                                 | LINE Seed JP, weights 400 and 700, served locally (section 7). No Google Fonts or other CDN at runtime.                       |
+| Start flow                                                           | Choose files, then press 開始. Not auto-start.                                                                                |
+| Finished list                                                        | Latest 10 shown. "もっと見る" reveals the rest.                                                                               |
+| Serial queue                                                         | Unchanged. At most one job runs. The 実行中 section therefore holds at most one job.                                          |
+| Overall progress                                                     | Weighted: convert 2%, VAD 1%, ASR 96% (proportional to slice progress), SRT 1%.                                               |
+| Elapsed time                                                         | Whole-job elapsed time since the job started running, shown next to the percentage.                                           |
+| After a restart                                                      | Jobs are restored from `output/*.srt`. Restored rows have no engine info and no log, and show no "ログを見る" button.         |
+| Output dir                                                           | `<repo>/output/` by default (resolved from the repo root, not the cwd). `OUT_DIR` still overrides.                            |
+| Work dir                                                             | `~/.cache/mojiokoshi/` (was `~/.cache/whisper-gui/`).                                                                         |
+| Port, binding, Origin/Host checks, 1 GiB request limit, 90 min limit | Unchanged.                                                                                                                    |
+| Limits shown in the UI                                               | Derived from config constants, never hard-coded in the template.                                                              |
+| Accent color as text                                                 | Yes (links, current stage label). Known contrast is about 4.0:1 on `#1c1c1c`; accepted by the user. Keep underlines on links. |
 
-## 2. 環境（検証済みの事実。出典は `bench/README.md`）
+## 3. Rename
 
-- Mac: 2019 16-inch MacBook Pro（Intel i9-9980HK 8コア/16スレッド、Radeon Pro 5600M 8 GB、32 GB RAM、macOS 26.x）。シェルは fish。ランタイムは mise 管理の Bun 1.4.5、ffmpeg、jj。
-- CrispASR v0.8.57。CPU 版は配布バイナリ（`~/.local/opt/crispasr/v0.8.57/`、コマンド名 `crispasr`）、GPU 版は自前ビルドの Vulkan 版（コマンド名 `crispasr-vk`）。**どちらが PATH 上のどこにあり、どう起動しているか（シンボリックリンク、fish の関数など）は未確認。§10 で実機で確認すること。**
-- モデル: `~/.local/share/models/cohere-transcribe-2/cohere-transcribe-2-q8_0.gguf`（2.3 GB）。
-- 実行コマンド（評価で確定した流れ）:
-  1. `crispasr -f <wav> --vad --vad-export-raw <vad.json>`（VAD 区間。CPU 版）
-  2. `bun bench/vadpad.ts <vad.json> > <vadpad.json>`（区間の開始位置の補正）
-  3. `crispasr-vk --gpu-backend vulkan --device 0 -m <q8_0.gguf> -f <wav> -l ja -t 8 --vad-import <vadpad.json> -ojf -of <out>`（失敗時は `crispasr` で同じ引数から Vulkan 関連を除いて実行）
-  4. `bun bench/ojf2srt.ts <out>.json > <out>.srt`（単語タイムスタンプから字幕に区切る）
-- 入力は事前に 16 kHz・モノラルの WAV にする。VAD の区間分割は、認識用（長い区間のまま）と字幕用（④で区切る）を分けている。**この分離は崩さない**（区間を細かくすると精度と速度が落ちる）。
-- 実測（53 分 46 秒の録音）: GPU 298〜749 秒（3回）、CPU 720 秒（1回）。5分の素材では GPU が約 14〜20 倍速、CPU が約 6.4 倍速。**処理時間は同じ条件でも約 2.5 倍ばらつく。**
-- 熱: 全力の負荷で CPU は約 1 分で約 100℃に達し、`CPU_Speed_Limit` が下がる。GPU 実行中も同様に下がる。設定では緩和できないと検証済み（低電力モード、Turbo Boost 無効化系は性能が落ちるため不採用）。**文字起こしの実行中は、他の重い作業が遅くなる前提とする**（GPU 版実行中の他作業への影響は未測定）。
-- Mac の設定: 自動グラフィックス切り替えはオフ（Radeon を常に優先）。`--device 0` が Radeon Pro 5600M、`1` が UHD Graphics 630。
-- **Metal は使わない。** whisper.cpp の Metal ビルドで Mac 全体が落ちた実績がある。Vulkan（MoltenVK 経由）は、CrispASR v0.8.57 の自前ビルドで、53 分の録音を含む複数回の実行で問題が出ていない。ただし、`crispasr-vk` が Metal を使う経路を持つ可能性は否定できないため、GPU 実行中の挙動（ハング、残留プロセス）は §8 で必ず確認する。
-- GPU 版は自前ビルドのため、CrispASR の更新のたびに再ビルドが必要。Homebrew の `vulkan-loader` / `lame` / `opus` に実行時依存し、MoltenVK は 2026-11 に非推奨化された。**CrispASR のチェックアウト、ビルド、モデルは変更しない。**
-- 既存の fish 関数 `transcribe_whisper` は別物。触らない。`~/whisper.cpp` は変更しない（v2 では使わなくなる）。
+- In the repo: `package.json` name, `<title>`, headings, log prefixes, test names, docs, comments, the work
+  dir path, and any string that names the app. Search with `grep -ri "whisper"` and classify every hit.
+  Rename app-name uses. Keep historical or factual uses (the evaluation record in `bench/`, mentions of
+  whisper.cpp as the previous engine, the user's fish function `transcribe_whisper`). Do not touch
+  `~/whisper.cpp`.
+- Do NOT rename the repository directory yourself (your session runs inside it). When everything else is
+  done, print the exact commands the user should run (a `mv` of the ghq path `.../shuheykoyama/whisper-gui`
+  to `.../mojiokoshi`; jj needs nothing special because the repo moves with the directory). If a remote is
+  configured, say so instead of guessing. Checked in step 0: `origin` is `git@github.com:shuheykoyama/whisper-gui.git`,
+  a public GitHub repository, with `main` pushed at the `CLAUDE.md` commit. Commands for the user:
+  `gh repo rename mojiokoshi -R shuheykoyama/whisper-gui`, then
+  `jj git remote set-url origin git@github.com:shuheykoyama/mojiokoshi.git` (GitHub redirects the old URL), then
+  the local `mv`. Do not push in this round unless asked.
+- Old leftovers (`~/.cache/whisper-gui`, `~/Downloads/whisper/`) are the user's. Both exist (created 2026-12-01
+  by a normal run) and hold real data. Never delete, move, or list them; mention them in the final report.
 
-## 3. 決定済みの事項（変えたい場合は理由つきで提案し、承認を得る）
+## 4. UI specification
 
-v1 から**変えない**もの（実装済み）: Bun + TypeScript（strict、`any` 禁止、サーバーの実行時依存ゼロ）、htmx 4.0.2 固定とポーリング方式、音声のみ・90分（5,400秒）上限、`ja` 固定、直列キュー、キャンセル（プロセスグループごと終了）、保存場所と名前、起動時の復元、`127.0.0.1` のみで listen と `Origin` / `Host` 検査、HTML の生成（`html` タグと `esc()`）、結果の表示（`GET /jobs/:id/srt`）、設定は環境変数で上書き可能。
+`docs/design/mock.html` is the visual source of truth. Values to reproduce: colors, sizes, spacing, radii,
+copy. It is a static mock showing many states at once; the real page renders each job in one state.
+Do not copy its inline `style=""`; put styles in `public/style.css`.
 
-**変える・足すもの**:
+### 4.1 Layout (top to bottom, single column, max width 720 px, centered)
 
-- **エンジン**: `scripts/transcribe.sh` の中身を、上記 ①〜④ の流れに置き換える。変換と長さの検査（`MAX_SECONDS`、終了コード 3）は今のまま。
-- **GPU が既定、使えないときは CPU へ**: 実測（§10 の確認）で、Vulkan が使えない場合（デバイスなし、ICD なし）の `crispasr-vk` は、警告を出して CPU で走り終え、**終了コード 0** になる。そのため判定は 2 段にする。
-  - `crispasr-vk` が 0 以外で終了した場合は、同じジョブを `crispasr` で一度だけ再実行する。
-  - 終了コード 0 でも、GPU 成功のマーカー行（`crispasr_init_gpu_backend: using preferred GPU backend: Vulkan0`）が stderr になければ、CPU で完了しているので、その結果を採用して `cpu-fallback` とする（再実行しない）。
-  - ユーザーのキャンセル、長すぎ（終了コード 3）、入力の不備では再実行しない。どちらを使ったか（`gpu` / `cpu-fallback`）をジョブに記録し、完了表示に出す。
-- **処理時間の記録**: ジョブの実処理時間をサーバーのログに1行で出す（段階ごと：変換 / VAD / 認識 / 字幕）。段階名と実行系は、スクリプトが stderr に `stage: <名前>` と `engine: <gpu|cpu-fallback>` の行で伝える。
-- **進捗**: 認識の段階の stderr に `crispasr: progress =  33% (1/3 slices)` が出る（スライス数ごと。スライスが 1 個なら出ない）。これを `<progress>` に使う。ほかの段階と、進捗が出るまでは不定状態にし、段階名を表示する。
-- **`vadpad.ts` / `ojf2srt.ts` の置き場所**: 実行時に必要になるので、`bench/` から `scripts/` へ移す（テストは `test/` へ）。`bench/` は評価用に残す。スクリプトは PATH の `bun` を使う（サーバーの環境変数をそのまま引き継ぐ）。
-- **環境変数**: `WHISPER_BIN` / `WHISPER_MODEL` / `VAD_MODEL` / `WHISPER_THREADS` は、`CRISPASR_BIN`（CPU、既定 `~/.local/bin/crispasr`）、`CRISPASR_VK_BIN`（GPU、既定 `~/.local/bin/crispasr-vk`）、`CRISPASR_MODEL`、`VAD_MODEL`（既定 `~/.cache/crispasr/ggml-silero-v6.3.0.bin`、欠けていれば復旧方法つきで失敗）、`CRISPASR_THREADS`（既定 8）に置き換える。`nice` は廃止（`-t` を減らしても遅くなるだけで CPU 時間は減らないため）。
-- **テスト用の偽バイナリ**: `test/fake-whisper.sh` に相当する、偽の `crispasr` / `crispasr-vk` を用意し、推論なしの高速テストを維持する。GPU 失敗 → CPU 再実行も、偽バイナリで検証する。
+1. `<h1>` mojiokoshi.
+2. Upload area: dashed drop zone, title, a muted line `m4a / mp3 / ogg / flac / wav　・　最大{N}分 / {SIZE}`
+   (N from `MAX_SECONDS`, SIZE from the request-size limit, e.g. `1GiB`), and a "ファイルを選ぶ" button.
+   Below it, a "選択中" row (hidden until files are chosen) with the file name(s), "取り消し" and
+   the primary "開始" button.
+3. Sections, shown only when non-empty: 実行中, 待機中, 完了. With no jobs at all, keep the existing
+   empty-state copy and its test.
+4. 完了: newest first, latest 10; then a centered underlined text button "もっと見る" (when expanded: "閉じる").
 
-## 4. 構成（現状。増やすのは必要になってから）
+### 4.2 Copy
 
-```
-scripts/transcribe.sh   # 1ファイルの変換 + 文字起こし。エンジンのフラグの唯一の定義場所
-scripts/vadpad.ts       # （bench/ から移動）
-scripts/ojf2srt.ts      # （bench/ から移動）
-src/server.ts           # ルーティング、配信
-src/jobs.ts             # 直列キュー、状態、キャンセル、stderr の読み取り
-src/html.ts             # html テンプレートと esc()
-public/index.html, public/style.css
-test/                   # bun test。E2E は E2E=1 の時だけ（bun run test:e2e）
-bench/                  # 評価記録（README.md）と計測用スクリプト
-```
+| Where           | Text                                                                            |
+| --------------- | ------------------------------------------------------------------------------- |
+| Drop zone title | 音声ファイルをここに落とす                                                      |
+| Buttons         | ファイルを選ぶ / 取り消し / 開始 / キャンセル / 保存                            |
+| Toggle buttons  | 開く ↔ 閉じる, ログを見る ↔ ログを閉じる                                        |
+| Badges          | 成功 (green), 失敗 (red), 音声なし (muted, shown next to 成功 for a 0-byte SRT) |
+| Progress label  | `{percent}%（{elapsed}）`, elapsed as `m:ss`, or `h:mm:ss` from one hour        |
 
-### `scripts/transcribe.sh` の契約（変更後）
+Stage lines. Running label is shown on the collapsed summary, with a spinner. The expanded list shows the
+finished stages (done text) and then the current stage (running text again).
 
-- 使い方: `transcribe.sh <入力ファイル> <作業ディレクトリ>` → 成功時に `<作業ディレクトリ>/out.srt` を作る。
-- bash 3.2 互換（macOS 標準）。`set -euo pipefail`。失敗を握りつぶさない。
-- 変換、長さの検査（超過は終了コード 3 と「limit of N seconds」を含むメッセージ）は現行のまま。
-- 実行は `caffeinate -i` の配下で行う。子プロセス（`crispasr`、`crispasr-vk`、`bun`、`ffmpeg`）がすべて、キャンセルとサーバー停止（SIGKILL を含む）で消えること。現行の仕組み（プロセスグループ、`KILL_ON_STDIN_EOF`）を維持する。
-- 終了コード: 0 = 成功、3 = 長すぎ、それ以外 = 失敗。stderr に進捗と、失敗時の原因（末尾 5 行が UI に出る）。
-- 出力が空（音声なし）でも、`out.srt`（0 バイト）を作って成功とする。現行の「音声なし」表示と整合させる。
+| Stage   | Running                                               | Done                                                 |
+| ------- | ----------------------------------------------------- | ---------------------------------------------------- |
+| convert | 音声を 16 kHz モノラル WAV に変換しています…          | 音声の 16 kHz モノラル WAV への変換完了！            |
+| vad     | VAD（Silero）で発話区間を検出しています…              | VAD（Silero）による発話区間の検出完了！              |
+| asr     | Cohere Transcribe 2（{GPU/CPU}）で音声認識しています… | Cohere Transcribe 2（{GPU/CPU}）による音声認識完了！ |
+| srt     | 単語タイムスタンプから SRT 字幕を作成しています…      | SRT 字幕の作成完了！                                 |
 
-### API・UI
+The engine in parentheses is omitted until the engine is known (it is known once the GPU marker appears or
+the CPU path is taken). Short stage names for the log: 変換 / VAD / 音声認識 / 字幕作成.
 
-v1 と同じ。UI に足すのは、段階の表示、使用した実行系（GPU / CPU）、処理時間のみ。画面は 1 枚のまま。
+### 4.3 Behavior
 
-## 5. 設計原則（判断基準）
+- Spinner rotates (CSS only); disabled under `prefers-reduced-motion`. The progress bar has no animation: it
+  only moves with the value.
+- Cancel: unchanged semantics (running job asks for confirmation, queued does not).
+- 開く: shows the SRT inside the page, below the row (escaped text in a `<pre>`). 保存: the existing download link.
+- ログを見る: shows the log panel (4.4) below the row. Failed jobs have only this button.
+- Panels and the running card's stage list must stay open while the list is polled. See section 6.
+- Clickable area of the stage summary is the spinner and the text only.
 
-- KISS / YAGNI: 必要になるまで作らない。迷ったら小さいほうを選ぶ。
-- DRY は「知識」の重複に適用する。似たコードの重複は許容し、3回目の重複が出てから抽象化する。
-- 単一責任は軽く適用する（サーバー = キューと UI、スクリプト = 変換方法）。
-- Gall の法則: 動く最小のものから育てる。
-- Boring technology: 依存を増やさない。
-- ルールは規約でなく機械で強制する（型、テスト、`bun run check`）。
-- 読み手の負担を優先する。1チェンジ = 1つの論理変更で、diff を小さく保つ。
+### 4.4 Log content
 
-## 6. 作業方針
+Success: 結果 成功; 実行系 `GPU` / `CPU` / `CPU（フォールバック）`; a reason line for fallbacks
+(`GPU を使えなかったため、CPU で処理しました` when it silently ran on CPU,
+`GPU での実行が失敗したため、CPU で再実行しました` when it was re-run after a non-zero exit);
+処理時間 `合計 m:ss`, then `変換 m:ss / VAD m:ss / 音声認識 m:ss / 字幕作成 m:ss`.
+Failure: 結果 失敗; 失敗した段階 (short stage name); 処理時間 (until failure); エラー (the last 5 lines of stderr,
+as today).
+Do not add file size, start time or raw engine output. The error text is the real stderr tail, so it differs from
+the mock's illustrative line (the script prints `error: audio is longer than the limit of 5400 seconds`).
 
-- 順序は「設計・実装計画の提示 → 私の承認 → 実装」。
-- 実装後は、自分で §8 の動作確認を先に行ってから報告する。画面の見た目は私が目視する。
-- 事実は推測で書かず、公式ドキュメント、ソース（CrispASR のソースは ghq 配下にある）、実機で確認し、根拠つきで報告する。「調べられなかった」で止まらず、代替手段を試す。
-- 設計の説明には、代替案・弱点・反論を含める。
-- 返答は日本語。結論を先に、簡潔に。冗長な前置きや末尾の締めの一文は不要。
+## 5. Server and data changes
 
-## 7. 禁止事項
+- Per job, track: current stage, per-stage durations (already logged), engine (`gpu` | `cpu-fallback` | unknown;
+  unknown means no engine ran, e.g. no speech, or the job was restored; a plain `cpu` run does not exist in the
+  pipeline), fallback reason (`unavailable`: `crispasr-vk` exited 0 but ran on the CPU by itself; `failed`: it
+  exited non-zero and the job was re-run on `crispasr`), failed stage, start time, overall progress.
+- `scripts/transcribe.sh` must report two things it does not report today: the engine as soon as it is known
+  (today `engine:` is printed after the ASR stage ends, yet the mock shows `（GPU）` while recognition runs; the
+  moment is the GPU marker, the CPU warning, or the start of the re-run), and the fallback reason. The knowledge
+  of the marker text stays in the script only.
+- Overall progress = sum of finished stage weights + current stage weight × its fraction. ASR fraction comes
+  from the existing `progress = N% (i/n slices)` marker; before the first marker it is 0. Never decrease.
+- New or changed routes (all fragments are built with `html()` and `esc()`; never return SRT or log text as
+  `text/html` unescaped, and never insert `text/plain` into the DOM):
+  - the job-list fragment gains the new structure (sections, 10-item limit, expanded flags);
+  - an SRT view fragment (escaped `<pre>`), a log fragment, a toggle for each panel and for 全件表示;
+  - `GET /jobs/:id/srt` (download) keeps its current behavior and headers.
+- Keep Host/Origin checks on every new route; POSTs keep the Origin requirement.
+- Everything is single-user and local, so per-job UI flags (panel open/closed, show-all) may live in server
+  memory next to the job. They reset on restart. This is the preferred way to keep panels open across polls.
 
-- `~/whisper.cpp`、CrispASR のチェックアウト・ビルド・モデルの変更。
-- **Metal の使用**（`--gpu-backend metal` など）。GPU は `crispasr-vk` の Vulkan のみ。
-- 1時間級の音声の実行（熱で時間がかかり、他の作業を妨げるため。必要なら私に依頼する）。テストの実音声は 2 分サンプル（`~/Downloads/sample2.wav`）のみ。
-- 実エンジン（`crispasr` / `crispasr-vk`）を同時に複数走らせること。E2E の前に、残留プロセスがないことを確認する。
-- 既存の `~/Downloads/whisper/` 内のファイルの変更・削除。テストは `OUT_DIR` / `WORK_DIR` を一時ディレクトリに向ける。偽バイナリで、推論なしの高速テストも維持する。
-- `git` コマンド（§9）。
+## 6. htmx and polling constraints
 
-## 8. 受け入れ基準
+- htmx 4 with `outerMorph`, polling every 2 s only while a job is queued or running. Keep that.
+- The poll must not close a panel or collapse the stage list the user opened. Verify this in a browser, not
+  only in tests: open the SRT view of a finished job while another job runs, wait several polls, check that
+  the panel and any text selection survive. Fix the root cause. If you cannot make it work without client JS,
+  say so (section 12).
+- A native `<details>` toggles on the client only, and the next morph would reset `open` to the server's value.
+  So every toggle, the stage list included, is a `<button aria-expanded>` that POSTs to the server, which renders
+  the open state.
+- No SPA framework, no client-side templating, no `innerHTML`.
+- Pre-approved: one small vanilla file `public/app.js` (about 40 lines, no dependencies, no `innerHTML`,
+  use `textContent`) for the selection row only: show chosen file names, "取り消し" clears the input,
+  "開始" is enabled only when files are chosen. Drag-and-drop onto the zone must work without JS by
+  laying the real `<input type="file" multiple>` over the zone. Serve it like the other static files and
+  add it to the static-file test.
+- Upload still posts multipart to `POST /jobs`; "開始" is the submit button.
 
-v1 の基準（1〜10）を、エンジンの置き換えに合わせて維持する。変更・追加のみ記す。
+## 7. Design tokens and font
 
-1. 2分サンプルが、アップロード → 完了 → SRT の表示・ダウンロードまで通る（実際の `crispasr` / `crispasr-vk`）。GPU 経路と、CPU フォールバックの両方で確認する（CPU 側は、GPU 版を失敗させる設定で強制する）。
-2. m4a / mp3 / ogg / flac / wav が変換できる。
-3. 同名ファイルの同時アップロード、XSS、再読み込みでの復元、127.0.0.1 のみ・Origin 検査は、v1 のとおり。
-4. **サーバー停止・キャンセルの後に、`crispasr` / `crispasr-vk` / `ffmpeg` / `caffeinate` / `bun`（スクリプトが起動したもの）の子プロセスが残らない**（`pgrep` で確認）。GPU 実行中のキャンセル後に、次のジョブが正常に動くこと（GPU が使えない状態に陥らない）。
-5. 90分を超える音声は、エンジンを走らせず「超過」で失敗する。
-6. SRT の最終時刻が、音声の長さを超えない。字幕が 1 個で数分に及ぶような、長すぎる字幕が出ない（上限は `ojf2srt.ts` の仕様に従い、2分サンプルで確認）。
-7. GPU 版が終了コード 0 以外で失敗したとき、同じジョブが CPU 版で完了する。Vulkan が使えず `crispasr-vk` が終了コード 0 のまま CPU で走り終えたとき（GPU 成功のマーカー行がない）は、その結果を採用する。どちらも完了表示に「CPU（フォールバック）」と出る。キャンセルや長すぎでは再実行しない。
-8. 処理時間（段階別）がサーバーのログに出る。
-9. `bun run check` が通る。
-10. 偽バイナリのテストは、実エンジンなしで完結する。
+- One-time instruction: define these CSS custom properties at the top of `public/style.css` and copy every other
+  visual value (sizes, spacing, radii) from `docs/design/mock.html`. After this round `style.css` is the single
+  source of truth for the values; do not copy them into docs. `docs/design/DESIGN.md` holds only intent and
+  decisions. Names follow Obsidian's published CSS variables where one exists (docs.obsidian.md, CSS variables,
+  Colors); which element uses which token is this project's choice, not Obsidian's, so say nothing else in comments.
+  `--color-base-00 #1c1c1c` (cards, drop zone), `--color-base-20 #282828` (page, buttons, panels),
+  `--color-base-30 #333333` (borders, bar track), `--color-base-40 #555555` (button borders, spinner track),
+  `--color-base-50 #666666` (dashed border), `--color-base-70 #b3b3b3` (muted text), `--color-base-100 #dadada`
+  (text), accent `hsl(258 88% 66%)` ≈ `#8a5cf5`, `--color-green #44cf6e`, `--color-red #fb464c`.
+  Text on the accent is white.
+- Font stack: `'LINE Seed JP', -apple-system, 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', system-ui, sans-serif`;
+  `<pre>` uses `ui-monospace, 'SF Mono', Menlo, monospace`.
+- LINE Seed JP (SIL OFL), weights 400 and 700 only, served locally. Candidate: the npm package
+  `@fontsource/line-seed-jp` as a devDependency, served from `node_modules` by an allow-listed route, the same
+  way `/htmx.js` already is. Verify before adopting: package exists, license is OFL, the Japanese glyphs are
+  complete for UI text, total shipped size is reasonable, and files are loaded lazily by `unicode-range`.
+  If it does not fit (huge, missing weights, wrong license), stop and ask with two alternatives.
 
-私が実機で行うこと（Claude Code は依頼しない）: 実際の録音（30〜60分）での完走、SRT の聴き比べ、GPU 実行中の他作業への影響の体感。
+## 8. Output directory, git and permissions
 
-## 9. VCS は jj のみ
+- Default `OUT_DIR` is `<repo>/output/`. Create it on startup if missing. Tests always use temp dirs and
+  must never touch `./output/`.
+- Add `output/` to `.gitignore`.
+- Transcripts are private. Add permission deny rules in `.claude/settings.json` (merge with the existing
+  rules, keep `Bash(git *)` denied): `Read(./output/**)`. Mention in `CLAUDE.md` that `output/` holds private
+  content and must not be read, listed for content, or committed. Deny rules do not stop a script that opens
+  the files; do not write scripts that print their contents. Keep the enforced set small: also deny `Edit` on
+  `~/whisper.cpp/**` and `~/Downloads/whisper/**` only if you can confirm the rule works (ask yourself to edit a
+  scratch path under it and see the block); otherwise leave those two to section 11.
+- The user moves existing SRTs from `~/Downloads/whisper/` by hand if they want them listed. Do not.
 
-- 現在のリポジトリは jj の colocated（`.jj` と `.git` が共存）。**git コマンドは使わない**。
-- 使うコマンド: 状態 `jj st`、差分 `jj diff`、履歴 `jj log`、説明 `jj describe -m "..."`、次へ `jj new`。
-- remote は無い。push しない。`.gitignore` は jj も尊重する。
-- コミットメッセージの書き方は、これまでの履歴（`jj log`）に合わせる。
+## 9. Documents to produce (English)
 
-## 10. 最初の応答に含める内容（実装はまだしない）
+- `CLAUDE.md`: rewrite from the current file, as short as it can be (hard cap about 100 lines). Vendor guidance
+  agrees (Anthropic, OpenAI, Cursor, Google, GitHub): short and accurate beats long; write only what the agent
+  cannot work out from the code; reference files instead of copying them. A 2026 study of coding agents found
+  that context files with repo overviews and extra requirements raised cost without raising success, and helped
+  mainly for non-standard practices. So: no file map, no pipeline walkthrough, nothing a test or linter already
+  enforces (strict TS, no `any`, no `innerHTML` are enforced by the forbidden-pattern test and tsconfig).
+  Contents: what the app is (two lines); commands (`bun run start`, `bun run check`, one test file,
+  `bun run test:e2e`); non-obvious rules (jj only; the prohibitions in section 11; UI copy Japanese, docs
+  English; render HTML only through `html` and `esc()`; for UI work read `docs/design/DESIGN.md` and use the
+  `public/style.css` tokens); gotchas (engine stdout is discarded; GPU success is detected from the stderr marker,
+  not the exit code; `--require-vad`; Metal is forbidden; `output/` is private; the 2-minute sample comes from
+  `bench/audio/clip5.wav`, never committed). Remove everything that went stale (whisper.cpp as the engine,
+  `~/Downloads/whisper`, `WHISPER_*`, `nice`, GPU prohibition). Add a rule later only when a mistake repeats.
+  Do not import this brief with `@`; reference it by path.
+- `docs/brief.md`: this file, with section 0 changed to a "status" note once the work is done
+  (what shipped, what is deferred).
+- `README.md` (new, for humans, English): what it does; requirements (macOS, Bun, ffmpeg, CrispASR build,
+  models and where they live); install and run; configuration table (env vars with defaults); how the pipeline
+  works in one paragraph; limits (90 min, request size, one job at a time); where files go; privacy (local only,
+  127.0.0.1); tests; troubleshooting (GPU fell back to CPU, VAD model missing, port in use); project layout;
+  link to `bench/README.md` for the evaluation. Describe only what is verified.
 
-1. **実機・ソースで確認した事実**（根拠つき）
-   - `crispasr` と `crispasr-vk` の実体パス、起動方法（PATH、シンボリックリンク、fish の関数や環境変数）、実行時依存（Homebrew の dylib、Vulkan の ICD の指定など）。bash から（サーバーが spawn する形で）起動できること。
-   - CrispASR の stderr の形式（進捗として使える行があるか。なければ、段階表示のみにする案）。2分サンプルで、各段階の stderr を採取して示す。
-   - `--vad` の VAD モデルの指定・既定値（①で必要なモデルの有無）。
-   - Vulkan が使えないとき（デバイスなし、ドライバ不具合）の `crispasr-vk` の終了コードと挙動。フォールバックの判定条件に使う。
-   - GPU 実行中にキャンセルしたときの後始末（プロセス、GPU の状態）。
-   - `ojf2srt.ts` が、単語が 0 個のときに空の SRT を出すか。
-   - モデルの読み込み時間、メモリと VRAM の使用量（2分サンプルで、実行ごとの読み込みが許容できるか）。
-2. **設計案**: ファイル構成、環境変数、状態遷移、エラー処理、フォールバック、進捗の扱い。
-3. **代替案・弱点・反論**: 主要な決定ごとに、少なくとも 1 つ（例: 常駐ワーカーとしてモデルを保持する案、フォールバックの条件、スクリプトと TS のどちらにパイプラインを置くか）。
-4. **既存テストへの影響の一覧**（`transcribe.test.ts` の固定フラグ、`fake-whisper.sh`、`jobs.test.ts` の進捗・stderr の期待など）。
-5. **実装ステップ**: 1 ステップ = 1 チェンジ。各ステップの検証方法つき。
-6. **私に確認したい点**。
+## 10. Steps (one jj change each, `bun run check` green after each)
 
-## 11. `CLAUDE.md` の更新（実装の最初のチェンジで行う）
+- [x] 0. Reconcile before editing: this brief was written without access to the repo. Read the code and the old docs,
+      then list every place where the brief disagrees with reality (paths, names, behavior, counts). Fix small
+      ones in the brief yourself; ask (section 12) only if a decision changes scope. No edits to code in this step.
 
-現行の「禁止」を、次のとおりに置き換える。ほかは変えない。
+After each step, tick it here (`[x]`) so a fresh session can resume from this file and `jj log`.
 
-```markdown
-## 禁止
+- [ ] 1. `docs`/`chore`: rename in-repo, `.gitignore`, `.claude/settings.json`, rewrite `CLAUDE.md`, place
+      `docs/design/DESIGN.md`, `mock.html` and `mock.png` (this brief was committed in step 0). Default `OUT_DIR` and
+      work dir move here. `bun.lock` carries the old workspace name and is regenerated by `bun install`.
+- [ ] 2. `style`: tokens, local font, static markup and CSS matching the mock (no new behavior yet).
+- [ ] 3. `feat(jobs)`: overall progress, elapsed time, stage text, engine and reason, failed stage, log data. Unit tests.
+- [ ] 4. `feat(ui)`: sections, 10-item limit and toggle, SRT view and log panels, panel state, selection row and
+      `public/app.js`. Server tests for each new route and for escaping (markup in file names, in SRT text, in
+      the error text must render as text).
+- [ ] 5. `test(e2e)`: extend the real-engine E2E (2-minute sample only, one engine at a time) to cover the new
+      fields (overall progress reaches 100, log has engine and times).
+- [ ] 6. `docs`: `README.md`, final `CLAUDE.md`/brief status, rename report.
 
-- ~/whisper.cpp、CrispASR のチェックアウト・ビルド・モデルの変更。
-- Metal の使用（GPU は crispasr-vk の Vulkan のみ）。1時間級の音声の実行。
-- 既存の ~/Downloads/whisper/ 内のファイルの変更・削除。
-- テストの実音声は2分サンプルのみ。実エンジン（crispasr / crispasr-vk）を同時に複数走らせない。
-```
+## 11. Prohibitions (carried over)
 
-また「技術」の `Whisper のフラグは scripts/transcribe.sh だけに書く。` は、`エンジンのフラグは scripts/transcribe.sh だけに書く。` に直す。
+- Do not modify `~/whisper.cpp`, the CrispASR checkout/build, or the models.
+- No Metal. GPU means `crispasr-vk` with Vulkan only.
+- Do not run recordings of an hour or more. Real-engine tests use only the 2-minute clip cut from
+  `bench/audio/clip5.wav`; never run two real engines at once; check for leftover processes before E2E.
+- Do not modify or delete files in `~/Downloads/whisper/`, `~/.cache/whisper-gui/` or `output/`.
+  Tests use temp `OUT_DIR`/`WORK_DIR`.
+- No git commands. jj only.
+- Do not read `output/`.
 
-## 12. 参考
+## 12. Ask the user (briefly: situation, 2 or 3 options with weaknesses, your recommendation) when
 
-- 評価記録: `bench/README.md`（コマンド、測定結果、熱の調査、未解決事項）
-- CrispASR: https://github.com/CrispStrobe/CrispASR（v0.8.57）
-- htmx 4: https://four.htmx.org/patterns/polling ／ https://four.htmx.org/patterns/progress-bar/ ／ https://four.htmx.org/patterns/file-upload
-- Bun の HTTP サーバー: https://bun.com/docs/runtime/http/server
-- jj と Git の互換性: https://docs.jj-vcs.dev/latest/git-compatibility/
+- a new dependency, language or runtime would be added (other than the pre-approved font package and `public/app.js`);
+- a change needs more than about 100 lines or more than one new file beyond what this brief lists;
+- panels cannot be kept open across polls without more client JS than `public/app.js` allows;
+- the font package does not fit (section 7);
+- the real engine hangs, leaves processes behind, or GPU becomes unusable;
+- facts in this brief contradict what you observe and a doc fix alone is not enough;
+- you hit the same failure three times.
+
+## 13. Definition of done
+
+1. `bun run check` passes; `bun run test:e2e` passes with the real engine on the 2-minute clip (GPU path and
+   forced silent-CPU path).
+2. Visual check against the mock, with evidence: run the app with the fake engine, open it and
+   `docs/design/mock.html` in a real browser (Claude in Chrome via `claude --chrome`, or any tool you have; if
+   `file://` is blocked, serve the mock from a throwaway static server bound to 127.0.0.1). Take screenshots of
+   each state: idle, files selected, running (collapsed and expanded), queued, success with SRT view, success
+   with log (GPU, fallback), silent, failed with log, and the 10-item limit with "もっと見る". Compare each with
+   the mock and fix differences in layout, color, spacing and copy. Keep screenshots outside the repo
+   (they are not deliverables). In the report, list the states compared and the differences left. If you have
+   no browser tool, say so and list exactly what the user should look at.
+3. Panels survive polling (section 6) and escaping tests pass.
+4. `grep -ri whisper` leaves only intentional hits; the list is in your report.
+5. Docs are English and current; nothing mentions removed behavior.
+6. Independent review: use a fresh subagent (or `/code-review`) to review the whole diff against this brief:
+   every requirement implemented, every route escaped, tests for each new route, nothing beyond the brief.
+   Fix real gaps; ignore style. Then run `/verify` once. Include both results in the report. (In step 0 no skill or command named
+   `verify` was found under `~/.claude`; if it is still missing at the end, say so in the report.)
+7. Report: jj log; what was verified and how; what was not verified (cold-cache model load, hour-long runs,
+   Vulkan device loss, real-engine server SIGKILL if untested); the commands for the user to rename the repo
+   directory; leftovers to clean (`~/.cache/whisper-gui`, `~/Downloads/whisper/`).
+
+## 14. Verified facts carried over from the previous brief
+
+- Engine: CrispASR v0.8.57 with Cohere Transcribe 2 (Q8_0, 2.3 GB). `crispasr` (CPU) is the release build:
+  `~/.local/bin/crispasr` -> `~/.local/opt/crispasr/v0.8.57/crispasr`. `crispasr-vk` (GPU) is a self-built Vulkan
+  build: `~/.local/bin/crispasr-vk` -> `~/.local/opt/crispasr/v0.8.57-vulkan/crispasr`. The Vulkan build links
+  Homebrew `vulkan-loader`, `lame` and `opus` by absolute `/usr/local/opt/...` paths and finds the MoltenVK ICD in
+  `/usr/local/etc/vulkan/icd.d/` without environment variables. Vulkan device 0 is the Radeon Pro 5600M, 1 the
+  Intel UHD 630. Flags and stage order live in `scripts/transcribe.sh` only; do not copy them elsewhere.
+- Environment variables (the old `WHISPER_*` are gone): `CRISPASR_BIN`, `CRISPASR_VK_BIN` (defaults above),
+  `CRISPASR_MODEL` (`~/.local/share/models/cohere-transcribe-2/cohere-transcribe-2-q8_0.gguf`), `VAD_MODEL`
+  (`~/.cache/crispasr/ggml-silero-v6.3.0.bin`), `CRISPASR_THREADS` (8), `MAX_SECONDS` (5400), `OUT_DIR`,
+  `WORK_DIR`, `PORT`. `nice` was removed: fewer threads only make a run slower and do not lower the CPU time.
+- The VAD model is pinned with `-vm`; without it crispasr downloads Silero v6.3 into `~/.cache/crispasr` on first
+  use. `--require-vad` makes a VAD model that fails to load exit with status 30; without it a missing or corrupt
+  model reports 0 segments with status 0, which looks like silence.
+- Fallback decision, two stages. `crispasr-vk` exits non-zero: re-run the job once on `crispasr`. It exits 0 but
+  stderr lacks `crispasr_init_gpu_backend: using preferred GPU backend: Vulkan0`: it ran on the CPU by itself
+  (seen with an invalid `--device` and with no Vulkan ICD, both exit 0 and about 2x slower); keep the result and
+  report `cpu-fallback`. Never re-run after a cancel, after exit 3 (too long) or for bad input.
+- Markers on the script's stderr: `stage: convert|vad|asr|srt` and `engine: gpu|cpu-fallback`. Progress line:
+  `crispasr: progress =  33% (1/3 slices)`, one per VAD slice, none when there is a single slice. The engine's
+  stdout is the transcript and is discarded; the transcript did not appear on stderr in any run.
+- No speech: VAD exports 0 slices and the transcription then exits 0 without writing JSON. The script skips it and
+  writes a 0-byte `out.srt`; `ojf2srt.ts` prints nothing when there are no cues.
+- `transcribe.sh` exit status: 0 ok, 3 too long (`limit of N seconds`), 1 anything else (a status 3 from the engine
+  is mapped to 1).
+- Process control: the script leads its own process group under `caffeinate -i`. Cancel sends SIGTERM to the group,
+  SIGKILL after 5 s, and waits until the group is empty. A stdin watchdog (`KILL_ON_STDIN_EOF`) stops the group
+  when the server dies, SIGKILL included. Verified with the real engine: cancel, server SIGTERM and SIGKILL leave
+  nothing behind, VRAM is free again within about 1.2 s, and the next GPU job runs normally.
+- Performance on the Intel MacBook Pro (thermally limited): the 2-minute clip takes about 10 s on the GPU and
+  23 s on the CPU; a 54-minute recording took 5 to 12.5 minutes on the GPU (a 2.5x spread between identical runs)
+  and about 12 minutes on the CPU. No ETA is shown for that reason, and other work on the Mac slows down during a run.
+- Metal is never used: a whisper.cpp Metal build crashed the whole Mac.
+- Non-goals that still apply: auth, a database, several users, video input, splitting audio over 90 minutes,
+  `.txt` or `.vtt` output, language or thread-count UI, upload progress, ETA, launchd, public exposure of the app,
+  a replacement table for names.
