@@ -17,10 +17,9 @@
 <form class="upload" hx-post="/jobs" hx-target="#jobs" hx-swap="outerMorph" hx-encoding="multipart/form-data"
   hx-disable="find button" hx-on::after:request="if (ctx.response.status < 400) this.reset()">
 <div class="zone">
-<input id="file" class="zone-input" type="file" name="file" accept="audio/*" multiple required aria-label="音声ファイル">
 <div class="zone-title">音声ファイルをここに落とす</div>
 <div class="zone-hint">m4a / mp3 / ogg / flac / wav　・　{{limits}}</div>
-<span class="btn" aria-hidden="true">ファイルを選ぶ</span>
+<label class="btn btn-file">ファイルを選ぶ<input id="file" type="file" name="file" accept="audio/*" multiple required></label>
 </div>
 <div class="picked">
 <div class="picked-info" hidden><span class="picked-label">選択中</span><span class="picked-names"></span></div>

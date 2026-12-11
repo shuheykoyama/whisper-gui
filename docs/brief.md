@@ -17,7 +17,8 @@ Shipped:
 - The app is called mojiokoshi (package, title, log prefix, tests, work dir `~/.cache/mojiokoshi`).
 - The dark design of `docs/design/mock.html`: tokens in `public/style.css`, LINE Seed JP served locally from
   `@fontsource/line-seed-jp` (OFL-1.1, weights 400 and 700, sliced by unicode-range), the drop zone with its
-  selection row (`public/app.js`, 21 lines).
+  selection row (`public/app.js`, 29 lines). Only the button opens the file dialog; dropping on the zone is handled
+  in `app.js`.
 - The job list: sections, overall progress with the elapsed time, the stage sentences, a log per job, an SRT view in
   the page, the 10-item limit with もっと見る. Which panels are open is kept on the server, so a poll renders them
   again.
@@ -184,10 +185,12 @@ the mock's illustrative line (the script prints `error: audio is longer than the
   the open state.
 - No SPA framework, no client-side templating, no `innerHTML`.
 - Pre-approved: one small vanilla file `public/app.js` (about 40 lines, no dependencies, no `innerHTML`,
-  use `textContent`) for the selection row only: show chosen file names, "取り消し" clears the input,
-  "開始" is enabled only when files are chosen. Drag-and-drop onto the zone must work without JS by
-  laying the real `<input type="file" multiple>` over the zone. Serve it like the other static files and
-  add it to the static-file test.
+  use `textContent`) for the selection row and for drops: show chosen file names, "取り消し" clears the input,
+  "開始" is enabled only when files are chosen, files dropped on the zone go into the input. The real
+  `<input type="file" multiple>` lies over the "ファイルを選ぶ" button only (inside its `<label>`), so only the
+  button opens the dialog and, without JS, only the button works (changed by the user on 2026-12-12; the brief had
+  asked for the input over the whole zone). Serve it like the other static files and add it to the static-file
+  test.
 - Upload still posts multipart to `POST /jobs`; "開始" is the submit button.
 
 ## 7. Design tokens and font

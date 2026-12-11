@@ -123,21 +123,6 @@ a.link {
   text-align: center;
 }
 
-.zone:focus-within {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-
-/* the real input lies over the whole zone, so a click or a drop anywhere in it works without JS */
-.zone-input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
-
 .zone-title {
   font-size: 17px;
   font-weight: 700;
@@ -148,9 +133,30 @@ a.link {
   color: var(--color-base-70);
 }
 
-.zone .btn {
-  padding: 10px 20px;
+/* The real input lies over the button only, so only the button opens the dialog. */
+.btn-file {
+  position: relative;
   margin-top: 4px;
+  padding: 10px 20px;
+  cursor: pointer;
+}
+
+.btn-file:hover {
+  filter: brightness(1.15);
+}
+
+.btn-file:focus-within {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.btn-file input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .picked {

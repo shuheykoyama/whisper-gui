@@ -403,6 +403,15 @@ test("the page states the limits the server enforces", async () => {
   expect(defaults).not.toContain("{{");
 });
 
+test("the file input sits inside the button's label, so the rest of the drop zone does not open the dialog", async () => {
+  const page = await (await fetch(`${(await start()).url}/`)).text();
+  const zone = /<div class="zone">([\s\S]*?)<\/div>\s*<div class="picked">/.exec(page)![1]!;
+
+  expect(zone).toMatch(/<label class="btn btn-file">ファイルを選ぶ<input [^>]*type="file"[^>]*><\/label>/);
+  expect(count(zone, 'type="file"')).toBe(1);
+  expect(zone.indexOf("音声ファイルをここに落とす")).toBeLessThan(zone.indexOf('type="file"'));
+});
+
 test("serves the font slices the stylesheet names, and nothing else of the package", async () => {
   const server = await start();
   const css = await (await fetch(`${server.url}/fonts/400.css`)).text();

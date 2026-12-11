@@ -108,7 +108,7 @@ bun run test:e2e   # the real engine; needs bench/audio/clip5.wav (not in the re
 ```
 src/        server, job queue, HTML templating, Japanese copy
 scripts/    transcribe.sh (the pipeline), vadpad.ts, ojf2srt.ts
-public/     page, stylesheet, the small selection script
+public/     page, stylesheet, the small script for the selection row and for drops
 test/       tests; fake-crispasr.sh stands in for the engine
 docs/       brief.md (the spec of the current work), design/ (mock and design notes)
 bench/      the evaluation of the engine (Japanese) and its measurement scripts
