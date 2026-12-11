@@ -243,7 +243,7 @@ After each step, tick it here (`[x]`) so a fresh session can resume from this fi
 - [x] 4. `feat(ui)`: sections, 10-item limit and toggle, SRT view and log panels, panel state, selection row and
       `public/app.js`. Server tests for each new route and for escaping (markup in file names, in SRT text, in
       the error text must render as text).
-- [ ] 5. `test(e2e)`: extend the real-engine E2E (2-minute sample only, one engine at a time) to cover the new
+- [x] 5. `test(e2e)`: extend the real-engine E2E (2-minute sample only, one engine at a time) to cover the new
       fields (overall progress reaches 100, log has engine and times).
 - [ ] 6. `docs`: `README.md`, final `CLAUDE.md`/brief status, rename report.
 

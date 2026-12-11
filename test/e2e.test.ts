@@ -21,6 +21,14 @@ function processes(): Process[] {
 }
 
 const engineRunning = () => processes().some((p) => p.name === "crispasr" || p.name === "crispasr-vk");
+/** The hx-post paths of one kind in a job list. */
+const posts = (list: string, kind: string) =>
+  [...list.matchAll(new RegExp(`hx-post="([^"]+/${kind})"`, "g"))].map((match) => match[1]!);
+/** The overall progress of the running job, or null when none is shown. */
+const overall = (list: string) => {
+  const value = /role="progressbar"[^>]*aria-valuenow="(\d+)"/.exec(list)?.[1];
+  return value === undefined ? null : Number(value);
+};
 const survivors = (pgid: number) => processes().filter((p) => p.pgid === pgid);
 
 describe.skipIf(process.env.E2E !== "1" || !existsSync(recording))("with the real engine", () => {
@@ -49,13 +57,17 @@ describe.skipIf(process.env.E2E !== "1" || !existsSync(recording))("with the rea
     return server;
   }
 
-  const finished = (server: Awaited<ReturnType<typeof startServer>>) =>
-    waitFor(async () => /class="(done|failed)"/.test(await server.list()), 10 * minutes);
+  type Server = Awaited<ReturnType<typeof startServer>>;
+  const finished = (server: Server) =>
+    waitFor(async () => /data-state="(done|failed)"/.test(await server.list()), 10 * minutes);
 
-  /** The job's process group, once `crispasr-vk` is running in it and a percentage has been reported. */
-  async function computing(server: Awaited<ReturnType<typeof startServer>>) {
+  /** The log panel of the newest finished job. */
+  const log = async (server: Server) => (await server.post(posts(await server.list(), "toggle/log")[0]!)).text();
+
+  /** The job's process group, once `crispasr-vk` is running in it and recognition is under way. */
+  async function computing(server: Server) {
     await server.upload([[sample, "sample.wav"]]);
-    await waitFor(async () => /<progress[^>]*value="/.test(await server.list()), 2 * minutes);
+    await waitFor(async () => (overall(await server.list()) ?? 0) >= 10, 2 * minutes);
     // the script is the server's direct child and leads its own process group
     const leaders = Bun.spawnSync(["pgrep", "-P", String(server.child.pid)]).stdout.toString().split("\n").map(Number);
     const group = processes().filter((p) => leaders.includes(p.pgid));
@@ -67,13 +79,27 @@ describe.skipIf(process.env.E2E !== "1" || !existsSync(recording))("with the rea
   test("the GPU turns the sample into an SRT that stays within the audio", async () => {
     const server = await start();
     await server.upload([[sample, "sample.wav"]]);
-
-    await finished(server);
+    // overall progress as the page shows it while the job runs
+    const seen: number[] = [];
+    await waitFor(async () => {
+      const list = await server.list();
+      const value = overall(list);
+      if (value !== null) seen.push(value);
+      return /data-state="(done|failed)"/.test(list);
+    }, 10 * minutes);
 
     const list = await server.list();
-    expect(list).toContain('class="done"');
-    expect(list).toContain(">GPU</span>");
-    const link = /href="(\/jobs\/[^"]+\/srt)"/.exec(list)![1];
+    expect(list).toContain('data-state="done"');
+    // the figure never goes down and gets past the recognition (97 %) before the job is done
+    expect(seen).toEqual(seen.toSorted((a, b) => a - b));
+    expect(seen.at(-1)).toBeGreaterThanOrEqual(90);
+    console.log(`overall progress seen: ${[...new Set(seen)].join(" ")}`);
+    const panel = await log(server);
+    expect(panel).toContain("<dt>実行系</dt><dd>GPU</dd>");
+    expect(panel).not.toContain("フォールバック");
+    expect(panel).toMatch(/<dt>処理時間<\/dt><dd>合計 \d+:\d\d<\/dd>/);
+    expect(panel).toMatch(/<dd>変換 \d+:\d\d \/ VAD \d+:\d\d \/ 音声認識 \d+:\d\d \/ 字幕作成 \d+:\d\d<\/dd>/);
+    const link = /href="(\/jobs\/[^"]+\/srt)" download=/.exec(list)![1];
     const srt = await (await fetch(server.url + link)).text();
     const ends = [...srt.matchAll(/--> (\d+):(\d+):(\d+),(\d+)/g)].map(
       ([, h, m, s, ms]) => Number(h) * 3600 + Number(m) * 60 + Number(s) + Number(ms) / 1000,
@@ -91,16 +117,16 @@ describe.skipIf(process.env.E2E !== "1" || !existsSync(recording))("with the rea
 
     await finished(server);
 
-    const list = await server.list();
-    expect(list).toContain('class="done"');
-    expect(list).toContain("CPU（フォールバック）");
-    expect(list).not.toContain(">GPU</span>");
+    expect(await server.list()).toContain('data-state="done"');
+    const panel = await log(server);
+    expect(panel).toContain("<dt>実行系</dt><dd>CPU（フォールバック）</dd>");
+    expect(panel).toContain("GPU を使えなかったため、CPU で処理しました");
   }, 11 * minutes);
 
   test("cancelling during the GPU run leaves nothing behind, and the next job runs on the GPU", async () => {
     const server = await start();
     const pgid = await computing(server);
-    const cancel = /hx-post="([^"]+\/cancel)"/.exec(await server.list())![1]!;
+    const cancel = posts(await server.list(), "cancel")[0]!;
 
     await server.post(cancel);
 
@@ -109,9 +135,8 @@ describe.skipIf(process.env.E2E !== "1" || !existsSync(recording))("with the rea
     expect(readdirSync(box.env.WORK_DIR)).toEqual([]);
     await server.upload([[sample, "again.wav"]]);
     await finished(server);
-    const list = await server.list();
-    expect(list).toContain('class="done"');
-    expect(list).toContain(">GPU</span>");
+    expect(await server.list()).toContain('data-state="done"');
+    expect(await log(server)).toContain("<dt>実行系</dt><dd>GPU</dd>");
   }, 11 * minutes);
 
   // SIGKILL gives the server no chance to clean up: only the script's stdin watchdog can stop the job
