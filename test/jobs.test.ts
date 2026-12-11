@@ -85,6 +85,58 @@ test("records the engine and the time of every stage, and logs them in one line"
   log.mockRestore();
 });
 
+test("the engine is named while recognition runs, not afterwards", async () => {
+  const queue = start({ FAKE_SLEEP: "1" });
+  const id = await add(queue);
+
+  await waitFor(() => queue.get(id)?.engine === "gpu");
+
+  expect(queue.get(id)).toMatchObject({ state: "running", stage: "asr", fallback: null });
+});
+
+test("a GPU that is missing is known while the job runs, with its reason", async () => {
+  const queue = start({ FAKE_SLEEP: "1", FAKE_GPU: "silent-cpu" });
+  const id = await add(queue);
+
+  await waitFor(() => queue.get(id)?.engine === "cpu-fallback");
+
+  expect(queue.get(id)).toMatchObject({ state: "running", fallback: "unavailable" });
+});
+
+test("a GPU run that failed and was repeated records that reason", async () => {
+  const queue = start({ FAKE_GPU: "fail" });
+  const id = await add(queue);
+  await settled(queue);
+
+  expect(queue.get(id)).toMatchObject({ state: "done", engine: "cpu-fallback", fallback: "failed" });
+});
+
+test("overall progress only goes up and ends at 100", async () => {
+  const queue = start({ FAKE_SLEEP: "1" });
+  const id = await add(queue);
+  const seen: number[] = [];
+
+  await waitFor(() => {
+    seen.push(queue.get(id)!.overall);
+    return queue.get(id)!.state === "done";
+  });
+
+  expect(seen.at(-1)).toBe(100);
+  expect(seen.slice(1)).toEqual(seen.slice(1).toSorted((a, b) => a - b));
+  // recognition started, so the 3 % of convert and VAD were counted before the end
+  expect(Math.max(...seen.slice(0, -1))).toBeGreaterThanOrEqual(3);
+});
+
+test("a failure records the stage it happened in", async () => {
+  const queue = start({ FAKE_EXIT: "10" });
+  const tooLong = start({ MAX_SECONDS: "1" });
+  const [crashed, long] = await Promise.all([add(queue), (async () => { ffmpeg(silence(3), audio); return add(tooLong); })()]);
+  await Promise.all([settled(queue), settled(tooLong)]);
+
+  expect(queue.get(crashed)?.failedStage).toBe("asr");
+  expect(tooLong.get(long)?.failedStage).toBe("convert");
+});
+
 test.each(["fail", "silent-cpu"])("the engine is cpu-fallback when the GPU does not do the work (%s)", async (mode) => {
   const queue = start({ FAKE_GPU: mode });
   const id = await add(queue);

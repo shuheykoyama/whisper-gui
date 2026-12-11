@@ -33,6 +33,8 @@ function run(path: string, env: Record<string, string> = {}) {
 
 const markers = (stderr: string, kind: "stage" | "engine") =>
   stderr.split("\n").filter((line) => line.startsWith(`${kind}: `)).map((line) => line.slice(kind.length + 2));
+/** Every line the server reads, in the order it arrives. */
+const reports = (stderr: string) => stderr.split("\n").filter((line) => /^(stage|engine|fallback): /.test(line));
 const asrRuns = () => engineRuns(box.env.FAKE_LOG);
 const srtSize = () => statSync(join(work, "out.srt")).size;
 
@@ -41,7 +43,8 @@ test("runs the four stages in order with the fixed flags", async () => {
 
   expect(result).toMatchObject({ code: 0, stdout: "" });
   expect(markers(result.stderr, "stage")).toEqual(["convert", "vad", "asr", "srt"]);
-  expect(markers(result.stderr, "engine")).toEqual(["gpu"]);
+  // the engine is named while it runs, not after the stage
+  expect(reports(result.stderr)).toEqual(["stage: convert", "stage: vad", "stage: asr", "engine: gpu", "stage: srt"]);
   expect(result.stderr).toContain("progress =  42%");
   expect(await Bun.file(join(work, "out.srt")).text()).toContain("hello");
   expect(existsSync(join(work, "vadpad.json"))).toBe(true);
@@ -97,7 +100,7 @@ test("a GPU run that fails is repeated once on the CPU", async () => {
   const result = run(input("wav", silence(1)), { FAKE_GPU: "fail" });
 
   expect(result.code).toBe(0);
-  expect(markers(result.stderr, "engine")).toEqual(["cpu-fallback"]);
+  expect(reports(result.stderr).slice(2)).toEqual(["stage: asr", "engine: cpu-fallback", "fallback: failed", "stage: srt"]);
   const runs = await asrRuns();
   expect(runs.map((r) => r.name)).toEqual(["crispasr-vk", "crispasr"]);
   expect(runs[1]?.args).not.toContain("--gpu-backend");
@@ -108,7 +111,7 @@ test("Vulkan that is unavailable but exits 0 keeps its CPU result and is reporte
   const result = run(input("wav", silence(1)), { FAKE_GPU: "silent-cpu" });
 
   expect(result.code).toBe(0);
-  expect(markers(result.stderr, "engine")).toEqual(["cpu-fallback"]);
+  expect(reports(result.stderr).slice(2)).toEqual(["stage: asr", "engine: cpu-fallback", "fallback: unavailable", "stage: srt"]);
   expect((await asrRuns()).map((r) => r.name)).toEqual(["crispasr-vk"]);
 });
 

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Usage: transcribe.sh <input file> <work dir>
 # Writes <work dir>/out.srt. Progress and errors go to stderr, together with the lines
-# "stage: <convert|vad|asr|srt>" and "engine: <gpu|cpu-fallback>" that the server reads.
+# "stage: <convert|vad|asr|srt>", "engine: <gpu|cpu-fallback>" and "fallback: <unavailable|failed>"
+# that the server reads.
 # Exit status: 0 success, 3 audio longer than MAX_SECONDS, anything else failure.
 # Must stay compatible with bash 3.2 (the macOS /bin/bash).
 set -euo pipefail
@@ -86,22 +87,41 @@ bun "$here/vadpad.ts" "$work/vad.json" >"$work/vadpad.json" || fail "vadpad.ts f
 echo "stage: asr" >&2
 asr_args=(-m "$model" -f "$wav" -l ja -t "$threads" --vad-import "$work/vadpad.json" -ojf -of "$work/out" -pp)
 gpu_log=$work/gpu.err
-status=0
-# stdout (the transcript) is dropped; stderr is kept for the GPU check and passed on
-caffeinate -i "$vk" --gpu-backend vulkan --device 0 ${asr_args[@]+"${asr_args[@]}"} 2>&1 >/dev/null |
-  tee "$gpu_log" >&2 || status=$?
+gpu_line='using preferred GPU backend: Vulkan'
+no_gpu_line='requested but no matching GPU device found'
 
-# With Vulkan unavailable crispasr-vk warns and finishes on the CPU with status 0, so the
-# marker line tells whether the GPU was really used. A failing run is repeated once on the CPU.
+# Passes the engine's stderr on, and names the engine as soon as the log shows which one runs.
+report_engine() {
+  local line
+  while IFS= read -r line; do
+    printf '%s\n' "$line" >&2
+    case $line in
+      *"$gpu_line"*) echo "engine: gpu" >&2 ;;
+      *"$no_gpu_line"*)
+        echo "engine: cpu-fallback" >&2
+        echo "fallback: unavailable" >&2
+        ;;
+    esac
+  done
+}
+
+status=0
+# stdout (the transcript) is dropped; stderr is kept for the check below and passed on
+caffeinate -i "$vk" --gpu-backend vulkan --device 0 ${asr_args[@]+"${asr_args[@]}"} 2>&1 >/dev/null |
+  tee "$gpu_log" | report_engine || status=$?
+
+# With Vulkan unavailable crispasr-vk warns and finishes on the CPU with status 0, so the log
+# decides, not the status. A failing run is repeated once on the CPU.
 if [ "$status" -ne 0 ]; then
   echo "crispasr-vk failed with status $status, running again on the CPU" >&2
+  echo "engine: cpu-fallback" >&2
+  echo "fallback: failed" >&2
   rm -f "$work/out.json"
   caffeinate -i "$cpu" ${asr_args[@]+"${asr_args[@]}"} >/dev/null || fail "crispasr exited with status $?"
+elif ! grep -q -e "$gpu_line" -e "$no_gpu_line" "$gpu_log"; then
+  # neither line: the GPU was still not used
   echo "engine: cpu-fallback" >&2
-elif grep -q 'using preferred GPU backend: Vulkan' "$gpu_log"; then
-  echo "engine: gpu" >&2
-else
-  echo "engine: cpu-fallback" >&2
+  echo "fallback: unavailable" >&2
 fi
 [ -f "$work/out.json" ] || fail "crispasr did not write its JSON output"
 

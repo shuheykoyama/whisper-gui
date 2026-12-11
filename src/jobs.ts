@@ -5,6 +5,20 @@ import { join } from "node:path";
 export type JobState = "queued" | "running" | "done" | "failed";
 export type Stage = "convert" | "vad" | "asr" | "srt";
 export type Engine = "gpu" | "cpu-fallback";
+/** Why the CPU did the work: crispasr-vk ran there by itself, or failed and the job was run again. */
+export type Fallback = "unavailable" | "failed";
+
+export const stageOrder: Stage[] = ["convert", "vad", "asr", "srt"];
+const stageWeight: Record<Stage, number> = { convert: 2, vad: 1, asr: 96, srt: 1 };
+
+/** Overall progress in percent: the weights of the finished stages plus the running one, scaled by its progress. */
+export function overallProgress(stage: Stage | null, asrPercent: number | null) {
+  if (stage === null) return 0;
+  const finished = stageOrder.slice(0, stageOrder.indexOf(stage)).reduce((sum, name) => sum + stageWeight[name], 0);
+  // only recognition reports a percentage; the other stages count as done when the next one starts
+  const fraction = stage === "asr" ? (asrPercent ?? 0) / 100 : 0;
+  return finished + stageWeight[stage] * fraction;
+}
 
 export type Job = {
   readonly id: string;
@@ -25,6 +39,12 @@ export type Job = {
   stage: Stage | null;
   /** What produced the transcript; null when no transcription ran. */
   engine: Engine | null;
+  /** Set together with engine "cpu-fallback". */
+  fallback: Fallback | null;
+  /** The stage that was running when the job failed. */
+  failedStage: Stage | null;
+  /** Overall progress in percent. It never decreases. */
+  overall: number;
   /** Milliseconds spent in each stage. */
   timings: Partial<Record<Stage, number>>;
 };
@@ -40,7 +60,9 @@ export type QueueConfig = {
 const idPattern = /^\d{8}-\d{6}-\d{4}$/;
 const progressPattern = /progress =\s*(\d+)%/;
 // lines that transcribe.sh writes for the server
-const markerPattern = /^(stage|engine): (convert|vad|asr|srt|gpu|cpu-fallback)$/;
+const stagePattern = /^stage: (convert|vad|asr|srt)$/;
+const enginePattern = /^engine: (gpu|cpu-fallback)$/;
+const fallbackPattern = /^fallback: (unavailable|failed)$/;
 const tailLines = 5;
 const killGraceMs = 5000;
 // APFS allows 255 bytes per name; this leaves room for "<id>_" and ".srt"
@@ -100,16 +122,21 @@ async function followStderr(stderr: ReadableStream<Uint8Array>, job: Job) {
     stageSince = Date.now();
   };
   const take = (line: string) => {
-    const marker = markerPattern.exec(line);
-    const progress = progressPattern.exec(line);
-    if (marker?.[1] === "stage") {
+    const stage = stagePattern.exec(line)?.[1];
+    const engine = enginePattern.exec(line)?.[1];
+    const fallback = fallbackPattern.exec(line)?.[1];
+    const progress = progressPattern.exec(line)?.[1];
+    if (stage) {
       endStage();
-      job.stage = marker[2] as Stage;
+      job.stage = stage as Stage;
       job.progress = null; // the percentage belongs to the previous stage
-    } else if (marker) job.engine = marker[2] as Engine;
-    else if (progress) job.progress = Number(progress[1]);
+    } else if (engine) job.engine = engine as Engine;
+    else if (fallback) job.fallback = fallback as Fallback;
+    else if (progress) job.progress = Number(progress);
     else if (line.trim()) tail.push(line);
     if (tail.length > tailLines) tail.shift();
+    // a run on the CPU after a failed GPU run starts the percentages over; the overall figure must not go back
+    job.overall = Math.max(job.overall, overallProgress(job.stage, job.progress));
   };
   for await (const chunk of stderr) {
     // the last element is an unfinished line and waits for the next chunk
@@ -169,6 +196,9 @@ export function createQueue({ outDir, workDir, script, env }: QueueConfig) {
         silent: statSync(srtPath).size === 0,
         stage: null,
         engine: null,
+        fallback: null,
+        failedStage: null,
+        overall: 0,
         timings: {},
       });
     }
@@ -202,6 +232,9 @@ export function createQueue({ outDir, workDir, script, env }: QueueConfig) {
       silent: false,
       stage: null,
       engine: null,
+      fallback: null,
+      failedStage: null,
+      overall: 0,
       timings: {},
     };
     try {
@@ -267,6 +300,7 @@ export function createQueue({ outDir, workDir, script, env }: QueueConfig) {
 
   function fail(job: Job, error: string[]) {
     job.state = "failed";
+    job.failedStage = job.stage;
     job.endedAt = Date.now();
     job.error = error;
   }
@@ -277,6 +311,7 @@ export function createQueue({ outDir, workDir, script, env }: QueueConfig) {
     linkSync(join(workPath(job.id), "out.srt"), destination);
     job.srtPath = destination;
     job.silent = statSync(destination).size === 0;
+    job.overall = 100;
     job.state = "done";
     job.endedAt = Date.now();
   }
