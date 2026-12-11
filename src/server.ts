@@ -111,7 +111,8 @@ ${cancelButton(job)}
 
 async function finishedCard(job: Job) {
   const srtPath = job.srtPath;
-  const hasLog = job.startedAt !== null; // a job restored from a file has no log
+  // a job restored from a file has no log; a failed one always has its error to show
+  const hasLog = job.startedAt !== null || job.state === "failed";
   const showSrt = srtPath !== null && isOpen(job, "srt");
   const text = showSrt ? await Bun.file(srtPath).text().catch(() => "") : "";
   return html`<div class="card" id="job-${job.id}" data-state="${job.state}">
@@ -250,6 +251,7 @@ const server = Bun.serve({
     const id = segment === undefined ? null : decode(segment);
     if (id !== null && request.method === "POST" && action === "cancel") {
       await queue.cancel(id);
+      openPanels.delete(id);
       return fragment(await jobList());
     }
     if (id !== null && request.method === "POST" && action?.startsWith("toggle/")) {

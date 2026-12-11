@@ -67,6 +67,12 @@ test("the log of a failure names the stage and ends with the error lines", () =>
   expect(rows).toEqual([["結果", "失敗"], ["失敗した段階", "変換"], ["処理時間", "0:08"], ["エラー", "one\nerror: two"]]);
 });
 
+test("a job that failed before it started has only the result and the error", () => {
+  const rows = logRows(job({ state: "failed", startedAt: null, endedAt: null, failedStage: null, error: ["disk full"] }));
+
+  expect(rows).toEqual([["結果", "失敗"], ["エラー", "disk full"]]);
+});
+
 test("a failure before the first stage has no stage row", () => {
   expect(logRows(job({ state: "failed", failedStage: null, error: ["x"] })).map(([label]) => label)).toEqual([
     "結果", "処理時間", "エラー",
