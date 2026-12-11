@@ -67,8 +67,8 @@ pre {
 
 /* buttons */
 
-.btn,
-#jobs li button {
+.btn {
+  box-sizing: border-box;
   border: 1px solid var(--color-base-40);
   background: var(--color-base-20);
   color: var(--color-base-100);
@@ -86,6 +86,7 @@ pre {
 }
 
 .link {
+  box-sizing: border-box;
   background: none;
   border: 0;
   padding: 10px 0;
@@ -148,8 +149,6 @@ a.link {
 }
 
 .zone .btn {
-  display: inline-flex;
-  align-items: center;
   padding: 10px 20px;
   margin-top: 4px;
 }
@@ -290,7 +289,7 @@ a.link {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  text-align: left;
+  text-align: start;
 }
 
 .spinner {
